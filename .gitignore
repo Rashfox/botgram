@@ -1,0 +1,6 @@
+node_modules/
+temp/
+logs/
+data/*.sqlite
+session.json
+.env
