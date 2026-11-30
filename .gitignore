@@ -1,6 +1,9 @@
 node_modules/
 temp/
 logs/
-data/*.sqlite
+data/
+*.db
+*.db-wal
+*.db-shm
 session.json
 .env
