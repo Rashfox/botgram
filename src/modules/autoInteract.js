@@ -57,7 +57,7 @@ export async function replyToOwnPosts(page) {
 
   try {
     // 1. Kunjungi halaman profile
-    await page.goto('https://www.instagram.com/', { waitUntil: 'networkidle', timeout: 30000 });
+    await page.goto('https://www.instagram.com/', { waitUntil: 'domcontentloaded', timeout: 30000 });
     await randomDelay(2000, 3000);
 
     const profileNav = await page.$(INTERACT_SELECTORS.navProfile);
@@ -86,7 +86,7 @@ export async function replyToOwnPosts(page) {
       const postId = postIdMatch ? postIdMatch[1] : postHref;
 
       console.log(`[AutoInteract] Membuka postingan: ${fullUrl}`);
-      await page.goto(fullUrl, { waitUntil: 'networkidle', timeout: 30000 });
+      await page.goto(fullUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
       await randomDelay(2500, 4000);
 
       // Ambil caption postingan sebagai konteks
@@ -180,7 +180,7 @@ export async function exploreAndInteract(page) {
 
   console.log(`[AutoInteract] Membuka hashtag: #${randomHashtag} (${hashtagUrl})`);
   try {
-    await page.goto(hashtagUrl, { waitUntil: 'networkidle', timeout: 45000 });
+    await page.goto(hashtagUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
     await randomDelay(3000, 5000);
 
     // Scroll sedikit agar feed memuat beberapa postingan
@@ -214,7 +214,7 @@ export async function exploreAndInteract(page) {
 
       const fullUrl = `https://www.instagram.com/p/${postId}/`;
       console.log(`[AutoInteract] Mengunjungi post: ${fullUrl}`);
-      await page.goto(fullUrl, { waitUntil: 'networkidle', timeout: 35000 });
+      await page.goto(fullUrl, { waitUntil: 'domcontentloaded', timeout: 35000 });
       await randomDelay(2500, 4500);
 
       // Scroll sedikit di dalam postingan seolah membaca

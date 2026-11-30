@@ -14,20 +14,21 @@ import {
 // Kumpulan selector Instagram Web untuk membuat postingan baru
 export const POST_SELECTORS = {
   // Tombol Create di sidebar navigasi
-  navCreateButton: 'svg[aria-label="New post"], svg[aria-label="Postingan baru"], a[href="#"][role="link"]:has(svg[aria-label="New post"])',
-  createOptionPost: 'button:has-text("Post"), span:has-text("Post"), div[role="menuitem"]:has-text("Post")',
+  navCreateButton: 'svg[aria-label="New post"], svg[aria-label="Postingan baru"], svg[aria-label="Create"], svg[aria-label="Buat"], a[href="#"][role="link"]:has(svg[aria-label="New post"]), a[href="#"][role="link"]:has(svg[aria-label="Buat"]), a[href="/create/select/"]',
+  createOptionPost: 'button:has-text("Post"), span:has-text("Post"), div[role="menuitem"]:has-text("Post"), button:has-text("Postingan"), span:has-text("Postingan")',
   
   // Input file tersembunyi untuk memilih file media
-  fileInput: 'input[type="file"][accept*="image"]',
+  fileInput: 'input[type="file"][accept*="image"], input[type="file"]',
+  selectFromComputerBtn: 'button:has-text("Select from computer"), button:has-text("Pilih dari komputer")',
   
   // Tombol Next pada dialog modal pembuatan post
-  nextButton: 'div[role="dialog"] button:has-text("Next"), div[role="dialog"] div[role="button"]:has-text("Next"), div[role="dialog"] button:has-text("Selanjutnya")',
+  nextButton: 'div[role="dialog"] button:has-text("Next"), div[role="dialog"] div[role="button"]:has-text("Next"), div[role="dialog"] button:has-text("Selanjutnya"), div[role="dialog"] div[role="button"]:has-text("Selanjutnya")',
   
   // Kolom penulisan caption (contenteditable textarea/div)
-  captionInput: 'div[role="dialog"] div[aria-label="Write a caption..."], div[role="dialog"] div[aria-label="Tulis keterangan..."], div[role="dialog"] div[contenteditable="true"]',
+  captionInput: 'div[role="dialog"] div[aria-label="Write a caption..."], div[role="dialog"] div[aria-label="Tulis keterangan..."], div[role="dialog"] div[contenteditable="true"], div[role="dialog"] textarea[aria-label*="caption"], div[role="dialog"] textarea[aria-label*="keterangan"]',
   
   // Tombol Share final
-  shareButton: 'div[role="dialog"] button:has-text("Share"), div[role="dialog"] div[role="button"]:has-text("Share"), div[role="dialog"] button:has-text("Bagikan")',
+  shareButton: 'div[role="dialog"] button:has-text("Share"), div[role="dialog"] div[role="button"]:has-text("Share"), div[role="dialog"] button:has-text("Bagikan"), div[role="dialog"] div[role="button"]:has-text("Bagikan")',
   
   // Indikator bahwa postingan telah berhasil dipublikasikan
   successIndicator: 'text="Your post has been shared.", text="Postingan Anda telah dibagikan.", img[alt*="Animated checkmark"]',
@@ -68,8 +69,8 @@ export async function runAutoPost() {
     const { page, context } = browserInstance;
 
     console.log('[AutoPost] Membuka Instagram...');
-    await page.goto('https://www.instagram.com/', { waitUntil: 'networkidle', timeout: 60000 });
-    await randomDelay(2000, 4000);
+    await page.goto('https://www.instagram.com/', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await randomDelay(3000, 5000);
 
     // Cek apakah halaman meminta login atau sudah dalam keadaan logged in
     const isLoginPage = await page.$('input[name="username"]');
@@ -98,10 +99,29 @@ export async function runAutoPost() {
       await randomDelay(1500, 2500);
     }
 
-    console.log('[AutoPost] 5. Mengunggah gambar ke file input...');
-    const fileInput = await page.waitForSelector(POST_SELECTORS.fileInput, { timeout: 15000 });
+    console.log('[AutoPost] 5. Mengunggah gambar...');
+    // Tunggu modal muncul atau cari tombol "Select from computer" jika input file belum di-render
     const absoluteImagePath = path.resolve(downloadedImagePath);
-    await fileInput.setInputFiles(absoluteImagePath);
+    
+    // Pastikan input file ditemukan
+    let fileInput = await page.$(POST_SELECTORS.fileInput);
+    if (!fileInput) {
+      console.log('[AutoPost] Input file belum langsung terlihat, memeriksa tombol Select from computer...');
+      const selectBtn = await page.$(POST_SELECTORS.selectFromComputerBtn);
+      if (selectBtn) {
+        const [fileChooser] = await Promise.all([
+          page.waitForEvent('filechooser', { timeout: 15000 }),
+          selectBtn.click()
+        ]);
+        await fileChooser.setFiles(absoluteImagePath);
+        console.log('[AutoPost] File berhasil diset melalui filechooser.');
+      } else {
+        fileInput = await page.waitForSelector(POST_SELECTORS.fileInput, { timeout: 20000 });
+        await fileInput.setInputFiles(absoluteImagePath);
+      }
+    } else {
+      await fileInput.setInputFiles(absoluteImagePath);
+    }
     await randomDelay(3000, 5000);
 
     console.log('[AutoPost] 6. Menekan tombol Next (Crop/Filter)...');

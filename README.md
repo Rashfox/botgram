@@ -12,9 +12,8 @@ Niogram/
 ├── .gitignore
 ├── package.json
 ├── README.md
+├── niogram.db                 # Database SQLite (node:sqlite bawaan Node.js)
 ├── session.json                # Disimpan setelah login manual
-├── data/
-│   └── bot.sqlite             # Database SQLite untuk tracking riwayat interaksi
 ├── logs/                      # Screenshot otomatis saat selector error
 ├── temp/                      # File unduhan gambar sementara sebelum di-upload
 └── src/
@@ -22,7 +21,7 @@ Niogram/
     │   ├── settings.js        # Konfigurasi limit, hashtag target, dan jam aktif
     │   └── persona.js         # Prompt karakter AI Penjaga Arsip Eldoria
     ├── database/
-    │   └── db.js              # Database SQLite (better-sqlite3) & helper query
+    │   └── db.js              # Database SQLite (node:sqlite DatabaseSync)
     ├── services/
     │   ├── browserService.js  # Playwright + Stealth, humanType, scroll, session
     │   └── aiService.js       # Integrasi OpenAI/LLM endpoint & Image Generator
