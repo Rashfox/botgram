@@ -20,24 +20,25 @@ import {
 // Kumpulan selector Instagram Web untuk modul interaksi
 export const INTERACT_SELECTORS = {
   // Profil & Postingan Sendiri
-  navProfile: 'a[href*="/"][role="link"]:has(img[alt*="profile picture"]), a[href*="/"][role="link"]:has(svg[aria-label="Profile"])',
-  userPostThumbnail: 'article a[href*="/p/"]',
+  navProfile: 'a[href*="/"][role="link"]:has(img[alt*="profile picture"]), a[href*="/"][role="link"]:has(svg[aria-label="Profile"]), a[href*="/"][role="link"]:has(svg[aria-label="Profil"])',
+  userPostThumbnail: 'main article a[href*="/p/"], article a[href*="/p/"]',
   
-  // Dialog/Modal Postingan
-  postModal: 'div[role="dialog"]',
-  postCaptionText: 'div[role="dialog"] h1, div[role="dialog"] span._a9vm, div[role="dialog"] ul li div span',
+  // Teks Caption Postingan (mendukung mode halaman tunggal /p/ maupun modal)
+  postCaptionText: 'article h1, article div[role="button"] + span, article span._a9vm, div[role="dialog"] h1, div[role="dialog"] span._a9vm, div[role="dialog"] ul li div span',
   
   // Komentar
-  commentItem: 'div[role="dialog"] ul li[role="menuitem"], div[role="dialog"] ul > div > li, div[role="dialog"] ul li:has(button:has-text("Reply")), div[role="dialog"] ul li:has(button:has-text("Balas"))',
+  commentItem: 'article ul li[role="menuitem"], article ul > div > li, div[role="dialog"] ul li[role="menuitem"], div[role="dialog"] ul > div > li, ul li:has(button:has-text("Reply")), ul li:has(button:has-text("Balas"))',
   commentAuthor: 'h3, a[role="link"]',
   commentBody: 'span[dir="auto"], span._a9vm',
   replyButton: 'button:has-text("Reply"), button:has-text("Balas")',
-  commentInput: 'div[role="dialog"] form textarea[placeholder*="comment"], div[role="dialog"] form textarea[placeholder*="komentar"], div[role="dialog"] textarea',
-  commentSubmitBtn: 'div[role="dialog"] form button[type="submit"], div[role="dialog"] form div[role="button"]:has-text("Post")',
   
-  // Like Button
-  likeButtonSvg: 'div[role="dialog"] span svg[aria-label="Like"], div[role="dialog"] span svg[aria-label="Suka"]',
-  unlikeButtonSvg: 'div[role="dialog"] span svg[aria-label="Unlike"], div[role="dialog"] span svg[aria-label="Batal Suka"]',
+  // Input Komentar (textarea atau contenteditable div di halaman /p/ maupun modal)
+  commentInput: 'form textarea[placeholder*="comment"], form textarea[placeholder*="komentar"], textarea[aria-label*="comment"], textarea[aria-label*="komentar"], textarea',
+  commentSubmitBtn: 'form button[type="submit"], form div[role="button"]:has-text("Post"), form div[role="button"]:has-text("Bagikan")',
+  
+  // Like Button (SVG Like yang belum di-like)
+  likeButtonSvg: 'span svg[aria-label="Like"], span svg[aria-label="Suka"]',
+  unlikeButtonSvg: 'span svg[aria-label="Unlike"], span svg[aria-label="Batal Suka"]',
 
   // Tombol Close Modal
   closeModalSvg: 'svg[aria-label="Close"], svg[aria-label="Tutup"]'
@@ -56,19 +57,33 @@ export async function replyToOwnPosts(page) {
   }
 
   try {
-    // 1. Kunjungi halaman profile
+    // 1. Kunjungi Instagram feed
     await page.goto('https://www.instagram.com/', { waitUntil: 'domcontentloaded', timeout: 30000 });
     await randomDelay(2000, 3000);
 
-    const profileNav = await page.$(INTERACT_SELECTORS.navProfile);
-    if (profileNav) {
-      await profileNav.click();
+    // Cari link profil milik akun sendiri
+    const profileHref = await page.evaluate(() => {
+      // Cari link profile di navigation sidebar
+      const navLinks = Array.from(document.querySelectorAll('a[role="link"]'));
+      for (const a of navLinks) {
+        const hasProfileImg = a.querySelector('img[alt*="profile picture"], img[alt*="foto profil"]');
+        const hasProfileSvg = a.querySelector('svg[aria-label="Profile"], svg[aria-label="Profil"]');
+        if (hasProfileImg || hasProfileSvg) {
+          return a.getAttribute('href');
+        }
+      }
+      return null;
+    });
+
+    if (profileHref) {
+      const targetProfileUrl = profileHref.startsWith('http') ? profileHref : `https://www.instagram.com${profileHref}`;
+      console.log(`[AutoInteract] Membuka profil sendiri: ${targetProfileUrl}`);
+      await page.goto(targetProfileUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await randomDelay(3000, 4000);
     } else {
-      // Alternatif: klik langsung avatar atau buka profile
-      console.log('[AutoInteract] Mencari link profil langsung...');
-      await page.goto('https://www.instagram.com/', { waitUntil: 'domcontentloaded' });
+      console.log('[AutoInteract] Link profil sendiri tidak terdeteksi di navigasi. Melewati pengecekan komentar sendiri.');
+      return;
     }
-    await randomDelay(3000, 5000);
 
     // Ambil 3 postingan terbaru milik sendiri
     const postLinks = await page.$$eval(INTERACT_SELECTORS.userPostThumbnail, (elements) => {
@@ -240,10 +255,12 @@ export async function exploreAndInteract(page) {
         }
       }
 
-      // 2. Aksi KOMENTAR OUTBOUND (jika kuota masih ada dan acak 50% peluang)
+      // 2. Aksi KOMENTAR OUTBOUND (jika kuota masih ada dan sesuai probabilitas acak)
       let didComment = false;
       const currentComments = getDailyActionCount('comment_reply') + getDailyActionCount('comment_outbound');
-      if (currentComments < SETTINGS.limits.maxCommentsPerDay && Math.random() < 0.6) {
+      const shouldComment = Math.random() < SETTINGS.limits.commentProbability;
+      
+      if (currentComments < SETTINGS.limits.maxCommentsPerDay && shouldComment) {
         // Ambil caption postingan
         const postCaption = await page.evaluate((selector) => {
           const el = document.querySelector(selector);
@@ -251,24 +268,28 @@ export async function exploreAndInteract(page) {
         }, INTERACT_SELECTORS.postCaptionText);
 
         if (postCaption && postCaption.length > 5) {
-          console.log(`[AutoInteract] Menyiapkan komentar santai untuk postingan ${postId}...`);
-          const generatedComment = await generateReply(postCaption, 'Keren karyanya!');
-          
-          const commentBox = await page.$(INTERACT_SELECTORS.commentInput);
-          if (commentBox) {
-            await commentBox.click();
-            await randomDelay(800, 1500);
-            await humanType(page, INTERACT_SELECTORS.commentInput, generatedComment);
-            await randomDelay(1500, 2500);
+          try {
+            console.log(`[AutoInteract] Menyiapkan komentar santai untuk postingan ${postId}...`);
+            const generatedComment = await generateReply(postCaption, 'Keren karyanya!');
+            
+            const commentBox = await page.$(INTERACT_SELECTORS.commentInput);
+            if (commentBox) {
+              await commentBox.click();
+              await randomDelay(800, 1500);
+              await humanType(page, INTERACT_SELECTORS.commentInput, generatedComment);
+              await randomDelay(1500, 2500);
 
-            const submitBtn = await page.$(INTERACT_SELECTORS.commentSubmitBtn);
-            if (submitBtn) {
-              await submitBtn.click();
-              await randomDelay(3000, 5000);
-              didComment = true;
-              logAction('comment_outbound', postId, { hashtag: randomHashtag, comment: generatedComment });
-              console.log(`[AutoInteract] Komentar outbound berhasil dikirim: "${generatedComment}"`);
+              const submitBtn = await page.$(INTERACT_SELECTORS.commentSubmitBtn);
+              if (submitBtn) {
+                await submitBtn.click();
+                await randomDelay(3000, 5000);
+                didComment = true;
+                logAction('comment_outbound', postId, { hashtag: randomHashtag, comment: generatedComment });
+                console.log(`[AutoInteract] Komentar outbound berhasil dikirim: "${generatedComment}"`);
+              }
             }
+          } catch (commentErr) {
+            console.warn(`[AutoInteract] Gagal memberi komentar (LLM atau UI): ${commentErr.message}. Cukup beri like saja.`);
           }
         }
       }

@@ -7,6 +7,7 @@ export const SETTINGS = {
     maxPostsPerDay: parseInt(process.env.MAX_POSTS_PER_DAY || '2', 10),
     maxLikesPerDay: parseInt(process.env.MAX_LIKES_PER_DAY || '20', 10),
     maxCommentsPerDay: parseInt(process.env.MAX_COMMENTS_PER_DAY || '10', 10),
+    commentProbability: parseFloat(process.env.COMMENT_PROBABILITY || '0.5'), // 50% kemungkinan komentar saat eksplorasi
   },
 
   // Target Hashtags untuk eksplorasi dan interaksi
