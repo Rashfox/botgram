@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { SETTINGS } from '../config/settings.js';
 import {
   getDailyActionCount,
+  getRecentPostedHashtags,
   logAction,
   isCommentReplied,
   markCommentReplied,
@@ -37,8 +39,8 @@ export const INTERACT_SELECTORS = {
   commentSubmitBtn: 'form button[type="submit"], form div[role="button"]:has-text("Post"), form div[role="button"]:has-text("Bagikan")',
   
   // Like Button (SVG Like yang belum di-like)
-  likeButtonSvg: 'span svg[aria-label="Like"], span svg[aria-label="Suka"]',
-  unlikeButtonSvg: 'span svg[aria-label="Unlike"], span svg[aria-label="Batal Suka"]',
+  likeButtonSvg: 'svg[aria-label="Like"], svg[aria-label="Suka"]',
+  unlikeButtonSvg: 'svg[aria-label="Unlike"], svg[aria-label="Batal Suka"]',
 
   // Tombol Close Modal
   closeModalSvg: 'svg[aria-label="Close"], svg[aria-label="Tutup"]'
@@ -175,7 +177,7 @@ export async function replyToOwnPosts(page) {
 }
 
 /**
- * Menjelajah hashtag target, me-like, dan memberikan komentar relevan
+ * Menjelajah hashtag dari caption postingan sendiri, me-like, dan memberikan komentar relevan
  * @param {import('playwright').Page} page 
  */
 export async function exploreAndInteract(page) {
@@ -189,8 +191,14 @@ export async function exploreAndInteract(page) {
     return;
   }
 
-  // Pilih 1 hashtag acak dari daftar target
-  const randomHashtag = SETTINGS.targetHashtags[Math.floor(Math.random() * SETTINGS.targetHashtags.length)];
+  const postedHashtags = getRecentPostedHashtags();
+  if (postedHashtags.length === 0) {
+    console.log('[AutoInteract] Belum ada hashtag dari caption postingan. Melewati eksplorasi hashtag.');
+    return;
+  }
+
+  // Pilih hashtag yang memang pernah dipakai pada postingan akun sendiri.
+  const randomHashtag = postedHashtags[Math.floor(Math.random() * postedHashtags.length)];
   const hashtagUrl = `https://www.instagram.com/explore/tags/${randomHashtag}/`;
 
   console.log(`[AutoInteract] Membuka hashtag: #${randomHashtag} (${hashtagUrl})`);
@@ -304,6 +312,118 @@ export async function exploreAndInteract(page) {
   }
 }
 
+function containsCosplayHashtag(text) {
+  return /(?:^|[^\p{L}\p{N}_])#cosplay(?![\p{L}\p{N}_])/iu.test(text);
+}
+
+async function likeCosplayItem(page, postId, source) {
+  if (getDailyActionCount('like') >= SETTINGS.limits.maxLikesPerDay) {
+    console.log('[AutoInteract] Batas like harian tercapai. Melewati like #cosplay.');
+    return false;
+  }
+
+  if (getPostInteraction(postId)?.liked) {
+    console.log(`[AutoInteract] Konten ${postId} sudah pernah di-like. Melewati.`);
+    return false;
+  }
+
+  const alreadyLikedSvg = await page.$(INTERACT_SELECTORS.unlikeButtonSvg);
+  if (alreadyLikedSvg) {
+    console.log(`[AutoInteract] Konten ${postId} sudah di-like di Instagram. Melewati.`);
+    recordPostInteraction(postId, 'cosplay', true, false);
+    return false;
+  }
+
+  const likeSvg = await page.$(INTERACT_SELECTORS.likeButtonSvg);
+  if (!likeSvg) {
+    console.log(`[AutoInteract] Tombol like tidak ditemukan untuk konten ${postId}.`);
+    return false;
+  }
+
+  const likeButton = await likeSvg.evaluateHandle((svg) =>
+    svg.closest('button') || svg.closest('[role="button"]') || svg
+  );
+  await likeButton.click();
+  logAction('like', postId, { hashtag: 'cosplay', source });
+  recordPostInteraction(postId, 'cosplay', true, false);
+  console.log(`[AutoInteract] Like #cosplay berhasil pada ${source} (${postId}).`);
+  await randomDelay(2000, 4000);
+  return true;
+}
+
+/**
+ * Me-like konten bertagar #cosplay yang ditemukan di beranda atau Reels.
+ * @param {import('playwright').Page} page
+ */
+export async function likeCosplayFromHomeAndReels(page) {
+  if (getDailyActionCount('like') >= SETTINGS.limits.maxLikesPerDay) {
+    console.log('[AutoInteract] Batas like harian tercapai. Melewati pemindaian #cosplay.');
+    return;
+  }
+
+  try {
+    console.log('[AutoInteract] Memeriksa beranda untuk konten #cosplay...');
+    await page.goto('https://www.instagram.com/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await randomDelay(2500, 4000);
+    await humanScroll(page, 500);
+
+    const homePosts = await page.$$eval('article', (articles) =>
+      articles.slice(0, 15).map((article) => ({
+        href: article.querySelector('a[href*="/p/"]')?.getAttribute('href'),
+        text: article.textContent || ''
+      })).filter((post) => post.href && post.text)
+    );
+    const cosplayPosts = homePosts.filter((post) => containsCosplayHashtag(post.text)).slice(0, 3);
+
+    for (const post of cosplayPosts) {
+      if (getDailyActionCount('like') >= SETTINGS.limits.maxLikesPerDay) break;
+      const postId = post.href.match(/\/p\/([^/]+)/)?.[1];
+      if (!postId) continue;
+
+      await page.goto(`https://www.instagram.com/p/${postId}/`, {
+        waitUntil: 'domcontentloaded',
+        timeout: 30000
+      });
+      await randomDelay(2000, 3500);
+      await likeCosplayItem(page, postId, 'beranda');
+    }
+  } catch (err) {
+    console.error(`[AutoInteract] Gagal memeriksa #cosplay di beranda: ${err.message}`);
+    await captureErrorScreenshot(page, 'cosplay_home_err');
+  }
+
+  if (getDailyActionCount('like') >= SETTINGS.limits.maxLikesPerDay) return;
+
+  try {
+    console.log('[AutoInteract] Memeriksa Reels untuk konten #cosplay...');
+    await page.goto('https://www.instagram.com/reels/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await randomDelay(3000, 4500);
+
+    let previousText = '';
+    for (let index = 0; index < 5; index++) {
+      if (getDailyActionCount('like') >= SETTINGS.limits.maxLikesPerDay) break;
+      const reelText = await page.evaluate(() =>
+        document.querySelector('main')?.innerText || ''
+      );
+      if (!reelText || reelText === previousText) break;
+
+      if (containsCosplayHashtag(reelText)) {
+        const reelRouteId = page.url().match(/\/reels?\/([^/?]+)/)?.[1];
+        const reelContext = reelText.match(/.{0,80}#cosplay.{0,80}/iu)?.[0] || reelText;
+        const reelId = reelRouteId || `reel_${createHash('sha256').update(reelContext).digest('hex').slice(0, 16)}`;
+        await likeCosplayItem(page, reelId, 'Reels');
+      }
+
+      previousText = reelText;
+      await humanScroll(page, 600);
+      await randomDelay(1500, 2500);
+    }
+  } catch (err) {
+    console.error(`[AutoInteract] Gagal memeriksa #cosplay di Reels: ${err.message}`);
+    await captureErrorScreenshot(page, 'cosplay_reels_err');
+  }
+}
+
 /**
  * Orchestrator untuk menjalankan seluruh siklus interaksi
  */
@@ -319,6 +439,9 @@ export async function runAutoInteract() {
 
     // Eksplorasi hashtag dan interaksi acak
     await exploreAndInteract(page);
+
+    // Like konten #cosplay yang muncul di beranda atau Reels.
+    await likeCosplayFromHomeAndReels(page);
 
     await saveSession(context);
     console.log('[AutoInteract] Siklus interaksi selesai dengan sukses.');

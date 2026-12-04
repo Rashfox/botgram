@@ -2,7 +2,36 @@ import cron from 'node-cron';
 import { SETTINGS } from './config/settings.js';
 import { runAutoPost } from './modules/autoPost.js';
 import { runAutoInteract } from './modules/autoInteract.js';
-import { randomDelay } from './services/browserService.js';
+
+/**
+ * Mengembalikan string waktu lokal sesuai timezone konfigurasi (WIB)
+ * @returns {string}
+ */
+function getTimestamp() {
+  const now = new Date();
+  const formatted = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: SETTINGS.schedule.timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  }).format(now);
+  return `[${formatted} WIB]`;
+}
+
+// Pasang prefix jam WIB otomatis ke semua console.log, console.warn, console.error
+const rawLog = console.log.bind(console);
+const rawWarn = console.warn.bind(console);
+const rawError = console.error.bind(console);
+
+console.log = (...args) => rawLog(getTimestamp(), ...args);
+console.warn = (...args) => rawWarn(getTimestamp(), ...args);
+console.error = (...args) => rawError(getTimestamp(), ...args);
+
+let isTaskRunning = false;
 
 /**
  * Mengecek apakah waktu saat ini berada dalam rentang jam aktif bot (08:00 - 22:00 WIB)
@@ -10,20 +39,17 @@ import { randomDelay } from './services/browserService.js';
  */
 function isWithinActiveHours() {
   const now = new Date();
-  // Konversi waktu ke jam sesuai timezone (Asia/Jakarta)
   const formatter = new Intl.DateTimeFormat('id-ID', {
     timeZone: SETTINGS.schedule.timezone,
     hour: 'numeric',
     hour12: false
   });
   const currentHour = parseInt(formatter.format(now), 10);
-  const isActive = currentHour >= SETTINGS.schedule.startHour && currentHour < SETTINGS.schedule.endHour;
-  
-  return isActive;
+  return currentHour >= SETTINGS.schedule.startHour && currentHour < SETTINGS.schedule.endHour;
 }
 
 /**
- * Menghitung jeda acak jitter dalam milidetik (misal 5 hingga 25 menit)
+ * Menghitung jeda acak jitter dalam milidetik
  * @param {number} minMinutes 
  * @param {number} maxMinutes 
  * @returns {Promise<void>}
@@ -38,48 +64,68 @@ async function randomJitterDelay(minMinutes = 5, maxMinutes = 20) {
 
 /**
  * Menjalankan tugas posting dengan pengecekan jam aktif dan jitter acak
+ * @param {boolean} skipJitter Jika true, langsung eksekusi tanpa menunggu jitter
  */
-async function schedulePostTask() {
+async function schedulePostTask(skipJitter = false) {
   if (!isWithinActiveHours()) {
     console.log('[Scheduler] Di luar jam aktif WIB (08:00 - 22:00). Melewati jadwal posting.');
     return;
   }
 
-  // Terapkan random jitter delay 3 - 15 menit
-  await randomJitterDelay(3, 15);
+  if (!skipJitter) {
+    await randomJitterDelay(3, 15);
+  }
 
+  if (isTaskRunning) {
+    console.log('[Scheduler] Tugas lain sedang berjalan. Melewati pemicu posting kali ini.');
+    return;
+  }
+
+  isTaskRunning = true;
   try {
     console.log('[Scheduler] Menjalankan siklus posting otomatis...');
     await runAutoPost();
   } catch (err) {
     console.error('[Scheduler] Error pada siklus posting:', err.message);
+  } finally {
+    isTaskRunning = false;
   }
 }
 
 /**
  * Menjalankan tugas interaksi dengan pengecekan jam aktif dan jitter acak
+ * @param {boolean} skipJitter Jika true, langsung eksekusi tanpa menunggu jitter
  */
-async function scheduleInteractTask() {
+async function scheduleInteractTask(skipJitter = false) {
   if (!isWithinActiveHours()) {
     console.log('[Scheduler] Di luar jam aktif WIB (08:00 - 22:00). Melewati jadwal interaksi.');
     return;
   }
 
-  // Terapkan random jitter delay 2 - 10 menit
-  await randomJitterDelay(2, 10);
+  if (!skipJitter) {
+    await randomJitterDelay(2, 10);
+  }
 
+  if (isTaskRunning) {
+    console.log('[Scheduler] Tugas lain sedang berjalan. Melewati pemicu interaksi kali ini.');
+    return;
+  }
+
+  isTaskRunning = true;
   try {
     console.log('[Scheduler] Menjalankan siklus interaksi otomatis...');
     await runAutoInteract();
   } catch (err) {
     console.error('[Scheduler] Error pada siklus interaksi:', err.message);
+  } finally {
+    isTaskRunning = false;
   }
 }
 
 /**
  * Titik masuk utama aplikasi (Orchestrator)
  */
-function startBot() {
+async function startBot() {
   console.log('====================================================');
   console.log('  NIOGRAM - INSTAGRAM FANTASY EXPERIMENT BOT        ');
   console.log('====================================================');
@@ -87,12 +133,12 @@ function startBot() {
   console.log(`Jam Aktif : ${SETTINGS.schedule.startHour}:00 - ${SETTINGS.schedule.endHour}:00 WIB`);
   console.log(`Batas Post: ${SETTINGS.limits.maxPostsPerDay}/hari`);
   console.log(`Batas Like: ${SETTINGS.limits.maxLikesPerDay}/hari`);
-  console.log(`Batas Komen: ${SETTINGS.limits.maxCommentsPerDay}/hari\n`);
+  console.log(`Batas Komen: ${SETTINGS.limits.maxCommentsPerDay}/hari`);
 
   // Jadwal Posting: 2x sehari (pukul 10:00 dan 18:00 WIB)
   cron.schedule('0 10,18 * * *', () => {
     console.log('[Scheduler] Memicu pemicu posting harian...');
-    schedulePostTask();
+    schedulePostTask(false);
   }, {
     timezone: SETTINGS.schedule.timezone
   });
@@ -100,24 +146,19 @@ function startBot() {
   // Jadwal Interaksi: Setiap 60 menit (08:00 - 22:00) yang digabungkan dengan jitter
   cron.schedule('0 8-22 * * *', () => {
     console.log('[Scheduler] Memicu pemicu interaksi berkala...');
-    scheduleInteractTask();
+    scheduleInteractTask(false);
   }, {
     timezone: SETTINGS.schedule.timezone
   });
 
   console.log('[Scheduler] Cron job berhasil didaftarkan.');
-  console.log('[Scheduler] Menunggu pemicu waktu atau menjalankan pemeriksaan awal...');
 
-  // Eksekusi uji coba interaksi pertama kali saat aplikasi dinyalakan jika berada di jam aktif
+  // Langsung generate & post lalu lanjut interaksi saat `npm start` jika dalam jam aktif
   if (isWithinActiveHours()) {
-    console.log('[Startup] Berada di dalam jam aktif. Memulai siklus interaksi awal dalam 15 detik...');
-    setTimeout(async () => {
-      try {
-        await scheduleInteractTask();
-      } catch (e) {
-        console.error('[Startup] Terjadi error pada interaksi awal:', e.message);
-      }
-    }, 15000);
+    console.log('[Startup] Berada di dalam jam aktif. Langsung menjalankan generate & auto-post...');
+    await schedulePostTask(true);
+    console.log('[Startup] Melanjutkan ke siklus interaksi awal...');
+    await scheduleInteractTask(true);
   } else {
     console.log('[Startup] Saat ini di luar jam operasional. Bot akan tertidur hingga jam 08:00 WIB.');
   }

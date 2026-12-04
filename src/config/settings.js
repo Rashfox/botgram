@@ -10,17 +10,6 @@ export const SETTINGS = {
     commentProbability: parseFloat(process.env.COMMENT_PROBABILITY || '0.5'), // 50% kemungkinan komentar saat eksplorasi
   },
 
-  // Target Hashtags untuk eksplorasi dan interaksi
-  targetHashtags: [
-    'fantasi',
-    'ilustrasi',
-    'ceritafantasi',
-    'artindonesia',
-    'digitalartindo',
-    'komikindonesia',
-    'fantasynovel'
-  ],
-
   // Jam aktif bot (WIB / Asia/Jakarta)
   schedule: {
     timezone: process.env.TIMEZONE || 'Asia/Jakarta',
@@ -36,13 +25,11 @@ export const SETTINGS = {
     userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
   },
 
-  // Konfigurasi API LLM & Image Generation
+  // Konfigurasi API LLM & sumber gambar
   ai: {
     llmBaseUrl: process.env.LLM_BASE_URL || 'https://api.openai.com/v1',
     llmApiKey: process.env.LLM_API_KEY || '',
     llmModel: process.env.LLM_MODEL || 'gpt-4o-mini',
-    imageGenBaseUrl: process.env.IMAGE_GEN_BASE_URL || 'https://api.openai.com/v1',
-    imageGenApiKey: process.env.IMAGE_GEN_API_KEY || process.env.LLM_API_KEY || '',
-    imageGenModel: process.env.IMAGE_GEN_MODEL || 'dall-e-3',
+    imageApiUrl: process.env.WAIFU_IMAGE_API_URL || 'https://api.waifu.best/images',
   }
 };

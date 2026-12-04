@@ -1,6 +1,6 @@
 # Niogram — Otomasi Akun Instagram Fantasi (Social Experiment)
 
-Aplikasi otomasi Instagram berbasis **Node.js (ES Modules)** menggunakan **Playwright Extra + Stealth Plugin** dan AI (LLM & Image Generation) untuk menjalankan eksperimen sosial bertema dunia fantasi Eldoria yang dikelola penuh oleh AI.
+Aplikasi otomasi Instagram berbasis **Node.js (ES Modules)** menggunakan **Playwright Extra + Stealth Plugin** dan LLM untuk membuat caption, serta Waifu.best untuk mengambil dan mengunggah gambar SFW dengan atribusi artis dan tautan sumber.
 
 ---
 
@@ -18,16 +18,16 @@ Niogram/
 ├── temp/                      # File unduhan gambar sementara sebelum di-upload
 └── src/
     ├── config/
-    │   ├── settings.js        # Konfigurasi limit, hashtag target, dan jam aktif
+    │   ├── settings.js        # Konfigurasi limit dan jam aktif
     │   └── persona.js         # Prompt karakter AI Penjaga Arsip Eldoria
     ├── database/
     │   └── db.js              # Database SQLite (node:sqlite DatabaseSync)
     ├── services/
     │   ├── browserService.js  # Playwright + Stealth, humanType, scroll, session
-    │   └── aiService.js       # Integrasi OpenAI/LLM endpoint & Image Generator
+    │   └── aiService.js       # Integrasi LLM dan sumber gambar Waifu.best
     ├── modules/
     │   ├── autoPost.js        # Modul otomatisasi upload & posting
-    │   └── autoInteract.js    # Modul like, reply komentar sendiri & hashtag
+    │   └── autoInteract.js    # Eksplorasi hashtag post sendiri, reply, dan like #cosplay
     ├── loginHelper.js         # Tool login manual pertama kali (melewati 2FA/Captcha)
     └── index.js               # Orchestrator scheduler (node-cron + random jitter)
 ```
@@ -43,14 +43,16 @@ npx playwright install chromium
 ```
 
 ### 2. Konfigurasi Lingkungan (`.env`)
-Salin file `.env.example` menjadi `.env`, lalu lengkapi kredensial API LLM & Image Generator:
+Salin file `.env.example` menjadi `.env`, lalu lengkapi kredensial API LLM:
 ```bash
 cp .env.example .env
 ```
 Isi variabel:
 - `LLM_BASE_URL`: Endpoint LLM (OpenAI, OpenRouter `https://openrouter.ai/api/v1`, Ollama, dll.)
 - `LLM_API_KEY`: Kunci API LLM Anda.
-- `IMAGE_GEN_BASE_URL` & `IMAGE_GEN_API_KEY`: Endpoint generator gambar.
+- `WAIFU_IMAGE_API_URL`: Endpoint gambar Waifu.best (default: `https://api.waifu.best/images`).
+
+Gambar diminta dengan filter SFW; bot memprioritaskan gambar dengan jumlah favorit tinggi. Caption mencantumkan artis, tautan sumber, serta maksimal lima hashtag yang dibuat dari tag gambar API. Pastikan hak penggunaan dan ketentuan artis/sumber mengizinkan repost sebelum memublikasikan.
 
 ### 3. Login Pertama Kali (Menyimpan `session.json`)
 Jalankan skrip bantuan login:
@@ -74,3 +76,4 @@ npm start
 3. **Simulasi Perilaku Manusia:** Jeda ketik acak per karakter (`humanType`), jeda acak di tanda baca, dan scroll bertahap (`humanScroll`).
 4. **Random Jitter Delay:** Setiap jadwal pemicu ditambahkan penundaan acak (jitter) agar jeda antar aksi tidak dapat diprediksi.
 5. **Auto Error Screenshot:** Jika terjadi perubahan selector UI oleh Instagram, screenshot layar disimpan secara otomatis ke folder `./logs/`.
+6. **Interaksi hashtag:** Eksplorasi hanya memakai hashtag dari maksimal 20 caption post terbaru; like #cosplay dibatasi pada konten yang ditemukan di beranda atau Reels.

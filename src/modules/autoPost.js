@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { SETTINGS } from '../config/settings.js';
 import { getDailyActionCount, logAction } from '../database/db.js';
-import { generateFantasyPost, generateImage } from '../services/aiService.js';
+import { fetchSfwRepostImage } from '../services/aiService.js';
 import {
   createBrowser,
   humanType,
@@ -14,12 +14,13 @@ import {
 // Kumpulan selector Instagram Web untuk membuat postingan baru
 export const POST_SELECTORS = {
   // Tombol Create di sidebar navigasi
-  navCreateButton: 'svg[aria-label="New post"], svg[aria-label="Postingan baru"], svg[aria-label="Create"], svg[aria-label="Buat"], a[href="#"][role="link"]:has(svg[aria-label="New post"]), a[href="#"][role="link"]:has(svg[aria-label="Buat"]), a[href="/create/select/"]',
-  createOptionPost: 'button:has-text("Post"), span:has-text("Post"), div[role="menuitem"]:has-text("Post"), button:has-text("Postingan"), span:has-text("Postingan")',
+  navCreateButton: '[aria-label="New post"], [aria-label="Postingan baru"], [aria-label="Create"], [aria-label="Buat"], [title="New post"], [title="Create"], svg[aria-label="New post"], svg[aria-label="Postingan baru"], svg[aria-label="Create"], svg[aria-label="Buat"], a[href="#"][role="link"]:has(svg[aria-label="New post"]), a[href="#"][role="link"]:has(svg[aria-label="Buat"]), a[href="/create/select/"], a[href*="/create/"]',
+  dismissNotificationsButton: 'button:has-text("Not Now"), div[role="button"]:has-text("Not Now"), button:has-text("Nanti"), div[role="button"]:has-text("Nanti")',
+  createOptionPost: 'button:text-is("Post"), [role="menuitem"]:text-is("Post"), [role="button"]:text-is("Post"), a:text-is("Post"), button:text-is("Postingan"), [role="menuitem"]:text-is("Postingan"), [role="button"]:text-is("Postingan"), a:text-is("Postingan")',
   
   // Input file tersembunyi untuk memilih file media
   fileInput: 'input[type="file"][accept*="image"], input[type="file"]',
-  selectFromComputerBtn: 'button:has-text("Select from computer"), button:has-text("Pilih dari komputer")',
+  selectFromComputerBtn: 'button:has-text("Select from computer"), button:has-text("Pilih dari komputer"), div[role="button"]:has-text("Select from computer"), div[role="button"]:has-text("Pilih dari komputer")',
   
   // Tombol Next pada dialog modal pembuatan post
   nextButton: 'div[role="dialog"] button:has-text("Next"), div[role="dialog"] div[role="button"]:has-text("Next"), div[role="dialog"] button:has-text("Selanjutnya"), div[role="dialog"] div[role="button"]:has-text("Selanjutnya")',
@@ -38,7 +39,7 @@ export const POST_SELECTORS = {
 };
 
 /**
- * Menjalankan otomatisasi posting gambar fantasi ke Instagram Web
+ * Menjalankan otomatisasi repost gambar SFW ke Instagram Web
  * @returns {Promise<boolean>}
  */
 export async function runAutoPost() {
@@ -53,18 +54,16 @@ export async function runAutoPost() {
   let downloadedImagePath = null;
 
   try {
-    console.log('[AutoPost] 1. Meng-generate konsep postingan fantasi dari AI...');
-    const postData = await generateFantasyPost();
-    console.log(`[AutoPost] Konsep dibuat: "${postData.concept}"`);
-
-    console.log('[AutoPost] 2. Meng-generate gambar melalui AI Image Generator...');
-    downloadedImagePath = await generateImage(postData.imagePrompt);
+    console.log('[AutoPost] 1. Mengambil gambar SFW populer dari Waifu.best...');
+    const postData = await fetchSfwRepostImage();
+    downloadedImagePath = postData.filePath;
+    console.log(`[AutoPost] Gambar #${postData.image.id} dipilih dari artis "${postData.artistName}".`);
 
     if (!fs.existsSync(downloadedImagePath)) {
       throw new Error(`File gambar tidak ditemukan di ${downloadedImagePath}`);
     }
 
-    console.log('[AutoPost] 3. Meluncurkan browser...');
+    console.log('[AutoPost] 2. Meluncurkan browser...');
     browserInstance = await createBrowser();
     const { page, context } = browserInstance;
 
@@ -78,11 +77,29 @@ export async function runAutoPost() {
       throw new Error('Sesi belum terautentikasi atau kedaluwarsa. Silakan jalankan `npm run login` terlebih dahulu.');
     }
 
-    console.log('[AutoPost] 4. Mencari tombol Create...');
-    let createButton = await page.$(POST_SELECTORS.navCreateButton);
-    if (!createButton) {
-      // Fallback selector navigasi samping
-      createButton = await page.$('a[href="/create/select/"], div:has-text("Create"), span:has-text("Buat")');
+    const dismissNotificationsButton = await page.$(POST_SELECTORS.dismissNotificationsButton);
+    if (dismissNotificationsButton && await dismissNotificationsButton.isVisible()) {
+      console.log('[AutoPost] Menutup prompt notifikasi Instagram...');
+      await dismissNotificationsButton.click();
+      await randomDelay(1000, 1500);
+    }
+
+    console.log('[AutoPost] 3. Mencari tombol Create...');
+    const createName = /create|new post|buat|postingan baru/i;
+    const createButtonCandidates = [
+      page.getByRole('link', { name: createName }),
+      page.getByRole('button', { name: createName }),
+      page.locator(POST_SELECTORS.navCreateButton),
+      page.getByText('Create', { exact: true }),
+      page.getByText('Buat', { exact: true })
+    ];
+    let createButton = null;
+    for (const candidate of createButtonCandidates) {
+      const visibleCandidate = candidate.first();
+      if (await visibleCandidate.count() > 0 && await visibleCandidate.isVisible()) {
+        createButton = visibleCandidate;
+        break;
+      }
     }
 
     if (!createButton) {
@@ -92,40 +109,142 @@ export async function runAutoPost() {
     await createButton.click();
     await randomDelay(2000, 3000);
 
-    // Jika muncul menu pilihan (Post vs Story/Reel)
-    const postOption = await page.$(POST_SELECTORS.createOptionPost);
-    if (postOption) {
-      await postOption.click();
-      await randomDelay(1500, 2500);
+    const absoluteImagePath = path.resolve(downloadedImagePath);
+    let fileChooserFromPost = null;
+
+    // Instagram may open a menu before showing the post composer.
+    const postOptionCandidates = [
+      { source: 'menuitem', locator: page.getByRole('menuitem', { name: /^post$/i }) },
+      { source: 'button', locator: page.getByRole('button', { name: /^post$/i }) },
+      { source: 'link', locator: page.getByRole('link', { name: /^post$/i }) },
+      { source: 'exact text Post', locator: page.getByText('Post', { exact: true }) },
+      { source: 'exact text Postingan', locator: page.getByText('Postingan', { exact: true }) },
+      { source: 'exact CSS', locator: page.locator(POST_SELECTORS.createOptionPost) }
+    ];
+    let postOption = null;
+    let postOptionSource = '';
+    for (const candidate of postOptionCandidates) {
+      const visibleCandidate = candidate.locator.first();
+      if (await visibleCandidate.count() > 0 && await visibleCandidate.isVisible()) {
+        postOption = visibleCandidate;
+        postOptionSource = candidate.source;
+        break;
+      }
     }
 
-    console.log('[AutoPost] 5. Mengunggah gambar...');
-    // Tunggu modal muncul atau cari tombol "Select from computer" jika input file belum di-render
-    const absoluteImagePath = path.resolve(downloadedImagePath);
-    
-    // Pastikan input file ditemukan
-    let fileInput = await page.$(POST_SELECTORS.fileInput);
-    if (!fileInput) {
-      console.log('[AutoPost] Input file belum langsung terlihat, memeriksa tombol Select from computer...');
-      const selectBtn = await page.$(POST_SELECTORS.selectFromComputerBtn);
-      if (selectBtn) {
-        const [fileChooser] = await Promise.all([
-          page.waitForEvent('filechooser', { timeout: 15000 }),
-          selectBtn.click()
-        ]);
-        await fileChooser.setFiles(absoluteImagePath);
-        console.log('[AutoPost] File berhasil diset melalui filechooser.');
-      } else {
-        fileInput = await page.waitForSelector(POST_SELECTORS.fileInput, { timeout: 20000 });
-        await fileInput.setInputFiles(absoluteImagePath);
+    if (postOption) {
+      console.log(`[AutoPost] Memilih opsi Post melalui ${postOptionSource}...`);
+      const captureFileChooser = (fileChooser) => {
+        fileChooserFromPost = fileChooser;
+      };
+      page.once('filechooser', captureFileChooser);
+      try {
+        await postOption.click();
+        await randomDelay(1500, 2500);
+      } finally {
+        page.off('filechooser', captureFileChooser);
+      }
+      if (fileChooserFromPost) {
+        console.log('[AutoPost] Opsi Post langsung membuka pemilih media.');
       }
     } else {
-      await fileInput.setInputFiles(absoluteImagePath);
+      const fileInputExists = await page.locator(POST_SELECTORS.fileInput).count() > 0;
+      const selectFromComputer = page.getByText('Select from computer', { exact: true }).first();
+      const selectFromComputerVisible =
+        await selectFromComputer.count() > 0 && await selectFromComputer.isVisible();
+      if (!fileInputExists && !selectFromComputerVisible) {
+        await captureErrorScreenshot(page, 'createPostOption_not_found');
+        throw new Error('Menu Create terbuka, tetapi opsi Post tidak ditemukan.');
+      }
+    }
+
+    console.log('[AutoPost] 4. Mengunggah gambar...');
+    if (fileChooserFromPost) {
+      await fileChooserFromPost.setFiles(absoluteImagePath);
+      console.log('[AutoPost] File berhasil diset dari pemilih media Post.');
+    } else {
+      let fileInput = await page.$(POST_SELECTORS.fileInput);
+      if (!fileInput) {
+        console.log('[AutoPost] Input file belum langsung terlihat, memeriksa tombol Select from computer...');
+        const selectButtonCandidates = [
+          page.getByRole('button', { name: /select from computer|pilih dari komputer/i }),
+          page.getByText('Select from computer', { exact: true }),
+          page.getByText('Pilih dari komputer', { exact: true }),
+          page.locator(POST_SELECTORS.selectFromComputerBtn)
+        ];
+        let selectBtn = null;
+        for (const candidate of selectButtonCandidates) {
+          const visibleCandidate = candidate.first();
+          if (await visibleCandidate.count() > 0 && await visibleCandidate.isVisible()) {
+            selectBtn = visibleCandidate;
+            break;
+          }
+        }
+
+        if (selectBtn) {
+          console.log('[AutoPost] Membuka pemilih media...');
+          const [fileChooser] = await Promise.all([
+            page.waitForEvent('filechooser', { timeout: 15000 }),
+            selectBtn.click()
+          ]);
+          await fileChooser.setFiles(absoluteImagePath);
+          console.log('[AutoPost] File berhasil diset melalui filechooser.');
+        } else {
+          await captureErrorScreenshot(page, 'post_composer_not_opened');
+          throw new Error('Composer Post tidak terbuka: tombol Select from computer dan input file tidak ditemukan.');
+        }
+      } else {
+        await fileInput.setInputFiles(absoluteImagePath);
+      }
     }
     await randomDelay(3000, 5000);
 
-    console.log('[AutoPost] 6. Menekan tombol Next (Crop/Filter)...');
-    // Tekan Next untuk tahap pemotongan (Crop)
+    console.log('[AutoPost] 5. Menekan tombol Next (Crop/Filter)...');
+    console.log('[AutoPost] Memilih rasio gambar asli...');
+    const aspectRatioCandidates = [
+      page.getByRole('button', { name: /crop|aspect ratio/i }),
+      page.locator('button[aria-label*="crop" i], button[aria-label*="aspect" i], [role="button"][aria-label*="crop" i], [role="button"][aria-label*="aspect" i], svg[aria-label*="crop" i], svg[aria-label*="aspect" i]')
+    ];
+    let aspectRatioButton = null;
+    for (const candidate of aspectRatioCandidates) {
+      const visibleCandidate = candidate.first();
+      if (await visibleCandidate.count() > 0 && await visibleCandidate.isVisible()) {
+        aspectRatioButton = visibleCandidate;
+        break;
+      }
+    }
+
+    if (!aspectRatioButton) {
+      await captureErrorScreenshot(page, 'original_aspect_control_not_found');
+      throw new Error('Kontrol rasio gambar tidak ditemukan; posting dibatalkan agar gambar tidak ter-crop.');
+    }
+    await aspectRatioButton.click();
+    await randomDelay(500, 1000);
+
+    const originalOptionCandidates = [
+      page.getByRole('button', { name: /^(original|asli)$/i }),
+      page.getByRole('menuitem', { name: /^(original|asli)$/i }),
+      page.getByRole('radio', { name: /^(original|asli)$/i }),
+      page.getByText('Original', { exact: true }),
+      page.getByText('Asli', { exact: true })
+    ];
+    let originalOption = null;
+    for (const candidate of originalOptionCandidates) {
+      const visibleCandidate = candidate.first();
+      if (await visibleCandidate.count() > 0 && await visibleCandidate.isVisible()) {
+        originalOption = visibleCandidate;
+        break;
+      }
+    }
+
+    if (!originalOption) {
+      await captureErrorScreenshot(page, 'original_aspect_option_not_found');
+      throw new Error('Opsi rasio Original/Asli tidak ditemukan; posting dibatalkan agar gambar tidak ter-crop.');
+    }
+    await originalOption.click();
+    await randomDelay(500, 1000);
+
+    // Lanjutkan ke tahap filter setelah mengatur rasio ke ukuran asli.
     const nextBtn1 = await page.waitForSelector(POST_SELECTORS.nextButton, { state: 'visible', timeout: 15000 });
     await nextBtn1.click();
     await randomDelay(2000, 3500);
@@ -135,14 +254,14 @@ export async function runAutoPost() {
     await nextBtn2.click();
     await randomDelay(2000, 3500);
 
-    console.log('[AutoPost] 7. Menuliskan caption dengan pengetikan manusiawi...');
+    console.log('[AutoPost] 6. Menuliskan caption dengan pengetikan manusiawi...');
     const captionElement = await page.waitForSelector(POST_SELECTORS.captionInput, { state: 'visible', timeout: 15000 });
     await captionElement.click();
     await randomDelay(500, 1000);
     await humanType(page, POST_SELECTORS.captionInput, postData.caption);
     await randomDelay(1500, 3000);
 
-    console.log('[AutoPost] 8. Mengklik tombol Share...');
+    console.log('[AutoPost] 7. Mengklik tombol Share...');
     const shareBtn = await page.waitForSelector(POST_SELECTORS.shareButton, { state: 'visible', timeout: 15000 });
     await shareBtn.click();
 
@@ -157,7 +276,11 @@ export async function runAutoPost() {
     }
 
     // Catat ke database
-    logAction('post', null, { concept: postData.concept, caption: postData.caption });
+    logAction('post', String(postData.image.id), {
+      artist: postData.artistName,
+      source: postData.image.source,
+      caption: postData.caption
+    });
     await saveSession(context);
 
     return true;

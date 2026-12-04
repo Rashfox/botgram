@@ -29,8 +29,7 @@ export async function humanType(page, selector, text) {
   await page.click(selector);
   await randomDelay(300, 700);
 
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
+  for (const char of text) {
     await page.keyboard.type(char, { delay: Math.floor(Math.random() * 80) + 40 });
     
     // Sesekali berikan jeda sedikit lebih lama di tanda baca atau spasi

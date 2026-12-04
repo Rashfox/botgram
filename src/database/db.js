@@ -51,6 +51,30 @@ export function getDailyActionCount(actionType) {
 }
 
 /**
+ * Mendapatkan hashtag dari caption maksimal 20 postingan terbaru.
+ * @returns {string[]}
+ */
+export function getRecentPostedHashtags() {
+  const rows = db.prepare(`
+    SELECT details
+    FROM action_logs
+    WHERE action_type = 'post'
+    ORDER BY id DESC
+    LIMIT 20
+  `).all();
+  const hashtags = new Set();
+
+  for (const row of rows) {
+    const details = typeof row.details === 'string' ? row.details : '';
+    for (const match of details.matchAll(/#([\p{L}\p{N}_]+)/gu)) {
+      hashtags.add(match[1].toLowerCase());
+    }
+  }
+
+  return [...hashtags];
+}
+
+/**
  * Mencatat riwayat aksi ke tabel action_logs
  * @param {string} actionType
  * @param {string|null} targetId

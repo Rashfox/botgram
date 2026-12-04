@@ -1,6 +1,7 @@
 import axios from 'axios';
 import fs from 'fs';
 import path from 'path';
+import { pipeline } from 'stream/promises';
 import { SETTINGS } from '../config/settings.js';
 import { PERSONA } from '../config/persona.js';
 
@@ -20,11 +21,13 @@ async function callLLM(messages, extraParams = {}) {
     headers['Authorization'] = `Bearer ${SETTINGS.ai.llmApiKey}`;
   }
 
+  const isGemini = SETTINGS.ai.llmBaseUrl.includes('generativelanguage.googleapis.com');
   const payload = {
     model: SETTINGS.ai.llmModel,
     messages,
     temperature: 0.85,
-    max_tokens: 1000,
+    max_tokens: 1500,
+    ...(isGemini ? { reasoning_effort: SETTINGS.ai.llmModel.includes('2.5') ? 'none' : 'low' } : {}),
     ...extraParams
   };
 
@@ -38,102 +41,94 @@ async function callLLM(messages, extraParams = {}) {
 }
 
 /**
- * Menghasilkan konsep adegan fantasi, prompt gambar detail, dan caption interaktif Indonesia
- * @returns {Promise<{concept: string, imagePrompt: string, caption: string}>}
+ * Mengambil gambar SFW populer dari Waifu.best beserta metadata atribusinya.
+ * @returns {Promise<{filePath: string, image: object, artistName: string, caption: string}>}
  */
-export async function generateFantasyPost() {
-  const prompt = `
-Tugas: Buatkan konten postingan Instagram baru untuk akun bertema dunia fantasi Eldoria.
-Karaktermu: ${PERSONA.systemPrompt}
-
-Output HARUS dalam format JSON valid murni tanpa markdown triple backticks. Format JSON:
-{
-  "concept": "Judul/konsep singkat adegan fantasi (Bahasa Indonesia)",
-  "imagePrompt": "A highly detailed, cinematic digital art prompt in English for text-to-image generator. Vibrant lighting, ethereal, atmospheric fantasy aesthetic, trending on ArtStation, 8k resolution, no human faces cropped, mystical.",
-  "caption": "Caption berbahasa Indonesia yang santai, menggunakan bahasa gaul/slang netizen Indonesia sewajarnya (wkwk, bjir/anjir, bang, sepuh, dll.), menceritakan fenomena/temuan misterius di dunia Eldoria, diakhiri dengan pertanyaan seru yang memancing netizen berkomentar dan berdiskusi. Sertakan 5-8 hashtag relevan di akhir."
-}
-`;
-
-  const messages = [
-    { role: 'system', content: PERSONA.systemPrompt },
-    { role: 'user', content: prompt }
-  ];
-
-  const responseText = await callLLM(messages);
-
+export async function fetchSfwRepostImage() {
+  const url = SETTINGS.ai.imageApiUrl;
+  let response;
   try {
-    // Bersihkan kemungkinan pembungkus code block ```json ... ```
-    const cleanedJson = responseText
-      .replace(/^```json\s*/i, '')
-      .replace(/^```\s*/i, '')
-      .replace(/\s*```$/i, '')
-      .trim();
-
-    return JSON.parse(cleanedJson);
+    response = await axios.get(url, {
+      params: { IsNsfw: 'False', Page: 1, PageSize: 50 },
+      timeout: 30000
+    });
   } catch (err) {
-    console.error('[AIService] Gagal mem-parse JSON hasil generateFantasyPost, respons mentah:\n', responseText);
-    throw new Error(`Format JSON tidak valid dari LLM: ${err.message}`);
+    const errorDetails = err.response?.data ? JSON.stringify(err.response.data) : err.message;
+    throw new Error(`[AIService] Gagal mengambil gambar dari Waifu.best (${url}): ${errorDetails}`);
   }
-}
 
-/**
- * Menghasilkan gambar via OpenAI / Compatible Image Generation Endpoint lalu menyimpannya ke ./temp
- * @param {string} prompt 
- * @returns {Promise<string>} File path dari gambar yang diunduh
- */
-export async function generateImage(prompt) {
+  const images = response.data?.items;
+  if (!Array.isArray(images)) {
+    throw new Error('[AIService] Respons Waifu.best tidak berisi daftar gambar yang valid.');
+  }
+
+  const candidates = images.filter((image) =>
+    image?.isNsfw === false &&
+    typeof image.url === 'string' &&
+    typeof image.source === 'string' &&
+    image.artists?.some((artist) => typeof artist.name === 'string' && artist.name.trim()) &&
+    ['.jpg', '.jpeg', '.png'].includes(String(image.extension).toLowerCase())
+  );
+  if (candidates.length === 0) {
+    throw new Error('[AIService] Tidak ada gambar SFW dengan artis, sumber, dan format yang didukung.');
+  }
+
+  candidates.sort((a, b) => Number(b.favorites || 0) - Number(a.favorites || 0));
+  const popularCandidates = candidates.slice(0, Math.min(10, candidates.length));
+  const image = popularCandidates[Math.floor(Math.random() * popularCandidates.length)];
+  const artistName = image.artists
+    .map((artist) => artist.name?.trim())
+    .filter(Boolean)
+    .join(', ');
+  const imageTags = (Array.isArray(image.tags) ? image.tags : [])
+    .filter((tag) => typeof tag?.name === 'string' && tag.name.trim())
+    .slice(0, 5);
+  const tags = imageTags.map((tag) => tag.name.trim());
+  const hashtags = Array.from(new Set(imageTags
+    .map((tag) => {
+      const source = typeof tag.slug === 'string' && tag.slug.trim() ? tag.slug : tag.name;
+      return source.normalize('NFKC').replace(/[^\p{L}\p{N}_]/gu, '');
+    })
+    .filter(Boolean)))
+    .map((tag) => `#${tag}`);
+  const captionParts = [
+    tags?.length ? `✨ ${tags.join(' · ')}` : '✨ Temuan ilustrasi hari ini',
+    `🎨 Artis: ${artistName}`,
+    `🔗 Sumber: ${image.source}`
+  ];
+  if (hashtags.length) {
+    captionParts.push(hashtags.join(' '));
+  }
+  const caption = captionParts.join('\n\n');
+
   const tempDir = path.resolve('./temp');
   if (!fs.existsSync(tempDir)) {
     fs.mkdirSync(tempDir, { recursive: true });
   }
 
-  const timestamp = Date.now();
-  const filePath = path.join(tempDir, `post_${timestamp}.jpg`);
-
-  const url = `${SETTINGS.ai.imageGenBaseUrl.replace(/\/+$/, '')}/images/generations`;
-  const headers = {
-    'Content-Type': 'application/json',
-  };
-
-  if (SETTINGS.ai.imageGenApiKey) {
-    headers['Authorization'] = `Bearer ${SETTINGS.ai.imageGenApiKey}`;
+  const imageUrl = new URL(image.url);
+  if (imageUrl.protocol !== 'https:') {
+    throw new Error('[AIService] URL gambar dari Waifu.best harus menggunakan HTTPS.');
   }
+  const extension = String(image.extension).toLowerCase();
+  const filePath = path.join(tempDir, `waifu_${image.id || Date.now()}${extension}`);
 
-  const payload = {
-    model: SETTINGS.ai.imageGenModel,
-    prompt: prompt,
-    n: 1,
-    size: '1024x1024',
-    response_format: 'url'
-  };
-
-  console.log(`[AIService] Meminta pembuatan gambar dengan prompt: "${prompt.slice(0, 80)}..."`);
-  const res = await axios.post(url, payload, { headers, timeout: 120000 });
-  const imageUrl = res.data?.data?.[0]?.url;
-
-  if (!imageUrl) {
-    // Beberapa provider mengembalikan b64_json
-    const b64 = res.data?.data?.[0]?.b64_json;
-    if (b64) {
-      fs.writeFileSync(filePath, Buffer.from(b64, 'base64'));
-      console.log(`[AIService] Gambar b64 berhasil disimpan di: ${filePath}`);
-      return filePath;
+  try {
+    const imageResponse = await axios.get(imageUrl.toString(), {
+      responseType: 'stream',
+      timeout: 60000
+    });
+    await pipeline(imageResponse.data, fs.createWriteStream(filePath));
+  } catch (err) {
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
     }
-    throw new Error('[AIService] Tidak ditemukan URL atau base64 gambar dalam respons API Image.');
+    const errorDetails = err.response?.data ? JSON.stringify(err.response.data) : err.message;
+    throw new Error(`[AIService] Gagal mengunduh gambar Waifu.best: ${errorDetails}`);
   }
 
-  // Unduh gambar dari URL
-  console.log('[AIService] Mengunduh gambar hasil generasi...');
-  const imageStream = await axios.get(imageUrl, { responseType: 'stream', timeout: 60000 });
-  await new Promise((resolve, reject) => {
-    const writer = fs.createWriteStream(filePath);
-    imageStream.data.pipe(writer);
-    writer.on('finish', resolve);
-    writer.on('error', reject);
-  });
-
-  console.log(`[AIService] Gambar berhasil diunduh dan disimpan di: ${filePath}`);
-  return filePath;
+  console.log(`[AIService] Gambar SFW #${image.id} diunduh; favorit: ${image.favorites || 0}, artis: ${artistName}`);
+  return { filePath, image, artistName, caption };
 }
 
 /**
@@ -161,6 +156,6 @@ Aturan respon:
     { role: 'user', content: prompt }
   ];
 
-  const reply = await callLLM(messages, { max_tokens: 150, temperature: 0.8 });
+  const reply = await callLLM(messages, { max_tokens: 300, temperature: 0.8 });
   return reply.replace(/^["']|["']$/g, '').trim();
 }
