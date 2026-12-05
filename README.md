@@ -1,4 +1,4 @@
-# Niogram — Otomasi Akun Instagram Fantasi (Social Experiment)
+# Niogram — Otomasi Akun Instagram (Social Experiment)
 
 Aplikasi otomasi Instagram berbasis **Node.js (ES Modules)** menggunakan **Playwright Extra + Stealth Plugin** dan LLM untuk membuat caption, serta Waifu.best untuk mengambil dan mengunggah gambar SFW dengan atribusi artis dan tautan sumber.
 
