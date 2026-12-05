@@ -68,6 +68,7 @@ npm run login
 ```bash
 npm start
 ```
+Saat bot dimulai ulang, bot hanya mendaftarkan cron job dan menunggu jadwal berikutnya; tidak ada posting atau interaksi langsung saat startup.
 
 ---
 

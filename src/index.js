@@ -64,17 +64,14 @@ async function randomJitterDelay(minMinutes = 5, maxMinutes = 20) {
 
 /**
  * Menjalankan tugas posting dengan pengecekan jam aktif dan jitter acak
- * @param {boolean} skipJitter Jika true, langsung eksekusi tanpa menunggu jitter
  */
-async function schedulePostTask(skipJitter = false) {
+async function schedulePostTask() {
   if (!isWithinActiveHours()) {
     console.log('[Scheduler] Di luar jam aktif WIB (08:00 - 22:00). Melewati jadwal posting.');
     return;
   }
 
-  if (!skipJitter) {
-    await randomJitterDelay(3, 15);
-  }
+  await randomJitterDelay(3, 15);
 
   if (isTaskRunning) {
     console.log('[Scheduler] Tugas lain sedang berjalan. Melewati pemicu posting kali ini.');
@@ -94,17 +91,14 @@ async function schedulePostTask(skipJitter = false) {
 
 /**
  * Menjalankan tugas interaksi dengan pengecekan jam aktif dan jitter acak
- * @param {boolean} skipJitter Jika true, langsung eksekusi tanpa menunggu jitter
  */
-async function scheduleInteractTask(skipJitter = false) {
+async function scheduleInteractTask() {
   if (!isWithinActiveHours()) {
     console.log('[Scheduler] Di luar jam aktif WIB (08:00 - 22:00). Melewati jadwal interaksi.');
     return;
   }
 
-  if (!skipJitter) {
-    await randomJitterDelay(2, 10);
-  }
+  await randomJitterDelay(2, 10);
 
   if (isTaskRunning) {
     console.log('[Scheduler] Tugas lain sedang berjalan. Melewati pemicu interaksi kali ini.');
@@ -125,7 +119,7 @@ async function scheduleInteractTask(skipJitter = false) {
 /**
  * Titik masuk utama aplikasi (Orchestrator)
  */
-async function startBot() {
+function startBot() {
   console.log('====================================================');
   console.log('  NIOGRAM | OTOMASI INSTAGRAM                       ');
   console.log('====================================================');
@@ -139,7 +133,7 @@ async function startBot() {
   // Jadwal Posting: 2x sehari (pukul 10:00 dan 18:00 WIB)
   cron.schedule('0 10,18 * * *', () => {
     console.log('[Scheduler] Jadwal posting harian aktif.');
-    schedulePostTask(false);
+    schedulePostTask();
   }, {
     timezone: SETTINGS.schedule.timezone
   });
@@ -147,22 +141,12 @@ async function startBot() {
   // Jadwal Interaksi: Setiap 60 menit (08:00 - 22:00) yang digabungkan dengan jitter
   cron.schedule('0 8-22 * * *', () => {
     console.log('[Scheduler] Jadwal interaksi berkala aktif.');
-    scheduleInteractTask(false);
+    scheduleInteractTask();
   }, {
     timezone: SETTINGS.schedule.timezone
   });
 
-  console.log('[Scheduler] Cron job berhasil didaftarkan.');
-
-  // Langsung generate & post lalu lanjut interaksi saat `npm start` jika dalam jam aktif
-  if (isWithinActiveHours()) {
-    console.log('[Startup] Berada di dalam jam aktif. Langsung menjalankan generate & auto-post...');
-    await schedulePostTask(true);
-    console.log('[Startup] Melanjutkan ke siklus interaksi awal...');
-    await scheduleInteractTask(true);
-  } else {
-    console.log('[Startup] Saat ini di luar jam operasional. Bot akan tertidur hingga jam 08:00 WIB.');
-  }
+  console.log('[Scheduler] Cron job berhasil didaftarkan. Menunggu jadwal berikutnya.');
 }
 
 // Penanganan sinyal keluar dan uncaught exception agar proses tertutup rapi
