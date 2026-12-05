@@ -127,17 +127,18 @@ async function scheduleInteractTask(skipJitter = false) {
  */
 async function startBot() {
   console.log('====================================================');
-  console.log('  NIOGRAM - INSTAGRAM FANTASY EXPERIMENT BOT        ');
+  console.log('  NIOGRAM | OTOMASI INSTAGRAM                       ');
   console.log('====================================================');
-  console.log(`Zona Waktu: ${SETTINGS.schedule.timezone}`);
-  console.log(`Jam Aktif : ${SETTINGS.schedule.startHour}:00 - ${SETTINGS.schedule.endHour}:00 WIB`);
-  console.log(`Batas Post: ${SETTINGS.limits.maxPostsPerDay}/hari`);
-  console.log(`Batas Like: ${SETTINGS.limits.maxLikesPerDay}/hari`);
-  console.log(`Batas Komen: ${SETTINGS.limits.maxCommentsPerDay}/hari`);
+  console.log(`Zona waktu     : ${SETTINGS.schedule.timezone}`);
+  console.log(`Jam operasional: ${SETTINGS.schedule.startHour}:00-${SETTINGS.schedule.endHour}:00 WIB`);
+  console.log('Kuota harian   :');
+  console.log(`  - Postingan  : ${SETTINGS.limits.maxPostsPerDay}`);
+  console.log(`  - Like       : ${SETTINGS.limits.maxLikesPerDay}`);
+  console.log(`  - Komentar   : ${SETTINGS.limits.maxCommentsPerDay}`);
 
   // Jadwal Posting: 2x sehari (pukul 10:00 dan 18:00 WIB)
   cron.schedule('0 10,18 * * *', () => {
-    console.log('[Scheduler] Memicu pemicu posting harian...');
+    console.log('[Scheduler] Jadwal posting harian aktif.');
     schedulePostTask(false);
   }, {
     timezone: SETTINGS.schedule.timezone
@@ -145,7 +146,7 @@ async function startBot() {
 
   // Jadwal Interaksi: Setiap 60 menit (08:00 - 22:00) yang digabungkan dengan jitter
   cron.schedule('0 8-22 * * *', () => {
-    console.log('[Scheduler] Memicu pemicu interaksi berkala...');
+    console.log('[Scheduler] Jadwal interaksi berkala aktif.');
     scheduleInteractTask(false);
   }, {
     timezone: SETTINGS.schedule.timezone

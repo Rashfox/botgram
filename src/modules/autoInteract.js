@@ -46,15 +46,26 @@ export const INTERACT_SELECTORS = {
   closeModalSvg: 'svg[aria-label="Close"], svg[aria-label="Tutup"]'
 };
 
+function getDailyCommentCount() {
+  return getDailyActionCount('comment_reply') + getDailyActionCount('comment_outbound');
+}
+
+function logRemainingInteractionQuota() {
+  const remainingLikes = Math.max(0, SETTINGS.limits.maxLikesPerDay - getDailyActionCount('like'));
+  const remainingComments = Math.max(0, SETTINGS.limits.maxCommentsPerDay - getDailyCommentCount());
+  console.log(`[Kuota] Tersisa hari ini: ${remainingLikes} like dan ${remainingComments} komentar.`);
+}
+
 /**
  * Membalas komentar baru yang masuk pada postingan sendiri
  * @param {import('playwright').Page} page 
  */
 export async function replyToOwnPosts(page) {
   console.log('[AutoInteract] Memeriksa komentar baru pada postingan sendiri...');
-  const currentCommentCount = getDailyActionCount('comment_reply') + getDailyActionCount('comment_outbound');
+  const currentCommentCount = getDailyCommentCount();
   if (currentCommentCount >= SETTINGS.limits.maxCommentsPerDay) {
-    console.log('[AutoInteract] Kuota komentar harian tercapai. Melewati pembalasan komentar.');
+    logRemainingInteractionQuota();
+    console.log('[AutoInteract] Kuota komentar hari ini sudah habis. Balasan dilewati.');
     return;
   }
 
@@ -117,8 +128,9 @@ export async function replyToOwnPosts(page) {
       console.log(`[AutoInteract] Ditemukan ${commentElements.length} baris komentar.`);
 
       for (const commentEl of commentElements.slice(0, 5)) {
-        if (getDailyActionCount('comment_reply') + getDailyActionCount('comment_outbound') >= SETTINGS.limits.maxCommentsPerDay) {
-          console.log('[AutoInteract] Kuota komentar harian tercapai di tengah proses.');
+        if (getDailyCommentCount() >= SETTINGS.limits.maxCommentsPerDay) {
+          logRemainingInteractionQuota();
+          console.log('[AutoInteract] Kuota komentar hari ini sudah habis. Pemeriksaan dihentikan.');
           return;
         }
 
@@ -166,6 +178,7 @@ export async function replyToOwnPosts(page) {
             await randomDelay(3000, 5000);
             markCommentReplied(commentId, postId, commentData.author, commentData.text, replyText);
             console.log(`[AutoInteract] Komentar @${commentData.author} berhasil dibalas.`);
+            logRemainingInteractionQuota();
           }
         }
       }
@@ -184,10 +197,11 @@ export async function exploreAndInteract(page) {
   console.log('[AutoInteract] Menjalankan eksplorasi hashtag...');
 
   const dailyLikes = getDailyActionCount('like');
-  const dailyComments = getDailyActionCount('comment_reply') + getDailyActionCount('comment_outbound');
+  const dailyComments = getDailyCommentCount();
 
   if (dailyLikes >= SETTINGS.limits.maxLikesPerDay && dailyComments >= SETTINGS.limits.maxCommentsPerDay) {
-    console.log('[AutoInteract] Batas harian like dan komentar sudah penuh. Melewati eksplorasi.');
+    logRemainingInteractionQuota();
+    console.log('[AutoInteract] Kuota like dan komentar hari ini sudah habis. Eksplorasi dilewati.');
     return;
   }
 
@@ -257,6 +271,7 @@ export async function exploreAndInteract(page) {
           didLike = true;
           logAction('like', postId, { hashtag: randomHashtag });
           console.log(`[AutoInteract] Memberi Like pada postingan ${postId} (${currentLikes + 1}/${SETTINGS.limits.maxLikesPerDay})`);
+          logRemainingInteractionQuota();
           await randomDelay(2000, 4000);
         } else {
           console.log('[AutoInteract] Tombol like tidak ditemukan atau postingan sudah pernah di-like sebelumnya.');
@@ -265,7 +280,7 @@ export async function exploreAndInteract(page) {
 
       // 2. Aksi KOMENTAR OUTBOUND (jika kuota masih ada dan sesuai probabilitas acak)
       let didComment = false;
-      const currentComments = getDailyActionCount('comment_reply') + getDailyActionCount('comment_outbound');
+      const currentComments = getDailyCommentCount();
       const shouldComment = Math.random() < SETTINGS.limits.commentProbability;
       
       if (currentComments < SETTINGS.limits.maxCommentsPerDay && shouldComment) {
@@ -294,6 +309,7 @@ export async function exploreAndInteract(page) {
                 didComment = true;
                 logAction('comment_outbound', postId, { hashtag: randomHashtag, comment: generatedComment });
                 console.log(`[AutoInteract] Komentar outbound berhasil dikirim: "${generatedComment}"`);
+                logRemainingInteractionQuota();
               }
             }
           } catch (commentErr) {
@@ -318,7 +334,8 @@ function containsCosplayHashtag(text) {
 
 async function likeCosplayItem(page, postId, source) {
   if (getDailyActionCount('like') >= SETTINGS.limits.maxLikesPerDay) {
-    console.log('[AutoInteract] Batas like harian tercapai. Melewati like #cosplay.');
+    logRemainingInteractionQuota();
+    console.log('[AutoInteract] Kuota like hari ini sudah habis. Like #cosplay dilewati.');
     return false;
   }
 
@@ -347,6 +364,7 @@ async function likeCosplayItem(page, postId, source) {
   logAction('like', postId, { hashtag: 'cosplay', source });
   recordPostInteraction(postId, 'cosplay', true, false);
   console.log(`[AutoInteract] Like #cosplay berhasil pada ${source} (${postId}).`);
+  logRemainingInteractionQuota();
   await randomDelay(2000, 4000);
   return true;
 }
@@ -357,7 +375,8 @@ async function likeCosplayItem(page, postId, source) {
  */
 export async function likeCosplayFromHomeAndReels(page) {
   if (getDailyActionCount('like') >= SETTINGS.limits.maxLikesPerDay) {
-    console.log('[AutoInteract] Batas like harian tercapai. Melewati pemindaian #cosplay.');
+    logRemainingInteractionQuota();
+    console.log('[AutoInteract] Kuota like hari ini sudah habis. Pemindaian #cosplay dilewati.');
     return;
   }
 
@@ -431,6 +450,7 @@ export async function runAutoInteract() {
   let browserInstance = null;
   try {
     console.log('[AutoInteract] Memulai siklus interaksi...');
+    logRemainingInteractionQuota();
     browserInstance = await createBrowser();
     const { page, context } = browserInstance;
 

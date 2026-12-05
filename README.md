@@ -53,6 +53,7 @@ Isi variabel:
 - `WAIFU_IMAGE_API_URL`: Endpoint gambar Waifu.best (default: `https://api.waifu.best/images`).
 
 Gambar diminta dengan filter SFW; bot memprioritaskan gambar dengan jumlah favorit tinggi. Caption mencantumkan artis, tautan sumber, serta maksimal lima hashtag yang dibuat dari tag gambar API. Pastikan hak penggunaan dan ketentuan artis/sumber mengizinkan repost sebelum memublikasikan.
+Gambar di luar rentang rasio Instagram dipasang utuh pada kanvas yang sesuai dengan latar blur agar tidak terpotong.
 
 ### 3. Login Pertama Kali (Menyimpan `session.json`)
 Jalankan skrip bantuan login:
@@ -71,7 +72,7 @@ npm start
 ---
 
 ## 🛡️ Fitur Keamanan & Anti-Detection
-1. **Hard Rate Limit:** Maksimal 2 post/hari, 20 like/hari, dan 10 komentar/hari (dihitung otomatis melalui SQLite).
+1. **Hard Rate Limit:** Maksimal 5 post/hari, 20 like/hari, dan 10 komentar/hari (dihitung otomatis melalui SQLite).
 2. **Active Hours (WIB):** Bot hanya aktif antara pukul 08:00 hingga 22:00 WIB (Asia/Jakarta).
 3. **Simulasi Perilaku Manusia:** Jeda ketik acak per karakter (`humanType`), jeda acak di tanda baca, dan scroll bertahap (`humanScroll`).
 4. **Random Jitter Delay:** Setiap jadwal pemicu ditambahkan penundaan acak (jitter) agar jeda antar aksi tidak dapat diprediksi.

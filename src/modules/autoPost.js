@@ -32,11 +32,82 @@ export const POST_SELECTORS = {
   shareButton: 'div[role="dialog"] button:has-text("Share"), div[role="dialog"] div[role="button"]:has-text("Share"), div[role="dialog"] button:has-text("Bagikan"), div[role="dialog"] div[role="button"]:has-text("Bagikan")',
   
   // Indikator bahwa postingan telah berhasil dipublikasikan
-  successIndicator: 'text="Your post has been shared.", text="Postingan Anda telah dibagikan.", img[alt*="Animated checkmark"]',
+  successIndicator: 'text=/Your post has been shared|Postingan Anda telah dibagikan/i',
   
   // Tombol tutup modal dialog setelah selesai
   closeModalButton: 'svg[aria-label="Close"], svg[aria-label="Tutup"]'
 };
+
+export async function prepareInstagramImage(page, imagePath) {
+  const extension = path.extname(imagePath).toLowerCase();
+  const mimeType = extension === '.png' ? 'image/png' : 'image/jpeg';
+  const sourceDataUrl = `data:${mimeType};base64,${fs.readFileSync(imagePath).toString('base64')}`;
+  const prepared = await page.evaluate(async ({ dataUrl, outputMimeType }) => {
+    const image = new Image();
+    image.src = dataUrl;
+    await image.decode();
+
+    const width = image.naturalWidth;
+    const height = image.naturalHeight;
+    const aspectRatio = width / height;
+    const minAspectRatio = 4 / 5;
+    const maxAspectRatio = 1.91;
+
+    if (aspectRatio >= minAspectRatio && aspectRatio <= maxAspectRatio) {
+      return { width, height, padded: false };
+    }
+
+    const canvasWidth = aspectRatio < minAspectRatio
+      ? Math.ceil(height * minAspectRatio)
+      : width;
+    const canvasHeight = aspectRatio > maxAspectRatio
+      ? Math.ceil(width / maxAspectRatio)
+      : height;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvasWidth;
+    canvas.height = canvasHeight;
+    const context = canvas.getContext('2d');
+    if (!context) {
+      throw new Error('Canvas tidak dapat dibuat untuk menyiapkan gambar Instagram.');
+    }
+
+    context.fillStyle = '#171717';
+    context.fillRect(0, 0, canvasWidth, canvasHeight);
+
+    const backgroundScale = Math.max(canvasWidth / width, canvasHeight / height);
+    const backgroundWidth = width * backgroundScale;
+    const backgroundHeight = height * backgroundScale;
+    context.save();
+    context.filter = 'blur(36px)';
+    context.drawImage(
+      image,
+      (canvasWidth - backgroundWidth) / 2,
+      (canvasHeight - backgroundHeight) / 2,
+      backgroundWidth,
+      backgroundHeight
+    );
+    context.restore();
+
+    context.drawImage(image, (canvasWidth - width) / 2, (canvasHeight - height) / 2, width, height);
+    const outputDataUrl = outputMimeType === 'image/jpeg'
+      ? canvas.toDataURL(outputMimeType, 0.95)
+      : canvas.toDataURL(outputMimeType);
+
+    return { width, height, canvasWidth, canvasHeight, padded: true, outputDataUrl };
+  }, { dataUrl: sourceDataUrl, outputMimeType: mimeType });
+
+  if (!prepared.padded) {
+    return { filePath: imagePath, ...prepared };
+  }
+
+  const outputPath = path.join(
+    path.dirname(imagePath),
+    `${path.parse(imagePath).name}_fit${extension}`
+  );
+  const base64Data = prepared.outputDataUrl.slice(prepared.outputDataUrl.indexOf(',') + 1);
+  fs.writeFileSync(outputPath, Buffer.from(base64Data, 'base64'));
+  return { filePath: outputPath, ...prepared };
+}
 
 /**
  * Menjalankan otomatisasi repost gambar SFW ke Instagram Web
@@ -45,13 +116,16 @@ export const POST_SELECTORS = {
 export async function runAutoPost() {
   console.log('[AutoPost] Memeriksa kuota harian postingan...');
   const postCount = getDailyActionCount('post');
+  const postsRemaining = Math.max(0, SETTINGS.limits.maxPostsPerDay - postCount);
+  console.log(`[Kuota] Posting tersisa hari ini: ${postsRemaining}/${SETTINGS.limits.maxPostsPerDay}.`);
   if (postCount >= SETTINGS.limits.maxPostsPerDay) {
-    console.log(`[AutoPost] Kuota posting harian tercapai (${postCount}/${SETTINGS.limits.maxPostsPerDay}). Melewati eksekusi.`);
+    console.log('[AutoPost] Kuota posting hari ini sudah habis. Siklus dilewati.');
     return false;
   }
 
   let browserInstance = null;
   let downloadedImagePath = null;
+  let preparedImagePath = null;
 
   try {
     console.log('[AutoPost] 1. Mengambil gambar SFW populer dari Waifu.best...');
@@ -66,6 +140,13 @@ export async function runAutoPost() {
     console.log('[AutoPost] 2. Meluncurkan browser...');
     browserInstance = await createBrowser();
     const { page, context } = browserInstance;
+    const preparedImage = await prepareInstagramImage(page, downloadedImagePath);
+    if (preparedImage.padded) {
+      preparedImagePath = preparedImage.filePath;
+      console.log(`[AutoPost] Gambar asli ${preparedImage.width}x${preparedImage.height} dipertahankan utuh pada kanvas ${preparedImage.canvasWidth}x${preparedImage.canvasHeight} dengan latar blur.`);
+    } else {
+      console.log(`[AutoPost] Rasio gambar asli ${preparedImage.width}x${preparedImage.height} didukung Instagram; tidak perlu padding.`);
+    }
 
     console.log('[AutoPost] Membuka Instagram...');
     await page.goto('https://www.instagram.com/', { waitUntil: 'domcontentloaded', timeout: 60000 });
@@ -109,7 +190,7 @@ export async function runAutoPost() {
     await createButton.click();
     await randomDelay(2000, 3000);
 
-    const absoluteImagePath = path.resolve(downloadedImagePath);
+    const absoluteImagePath = path.resolve(preparedImage.filePath);
     let fileChooserFromPost = null;
 
     // Instagram may open a menu before showing the post composer.
@@ -121,40 +202,52 @@ export async function runAutoPost() {
       { source: 'exact text Postingan', locator: page.getByText('Postingan', { exact: true }) },
       { source: 'exact CSS', locator: page.locator(POST_SELECTORS.createOptionPost) }
     ];
-    let postOption = null;
-    let postOptionSource = '';
-    for (const candidate of postOptionCandidates) {
-      const visibleCandidate = candidate.locator.first();
-      if (await visibleCandidate.count() > 0 && await visibleCandidate.isVisible()) {
-        postOption = visibleCandidate;
-        postOptionSource = candidate.source;
-        break;
+    const mediaInputOrButton = page.locator(
+      `${POST_SELECTORS.fileInput}, ${POST_SELECTORS.selectFromComputerBtn}`
+    ).first();
+    const findVisiblePostOption = async () => {
+      for (const candidate of postOptionCandidates) {
+        const visibleCandidate = candidate.locator.first();
+        if (await visibleCandidate.count() > 0 && await visibleCandidate.isVisible()) {
+          return { locator: visibleCandidate, source: candidate.source };
+        }
       }
+      return null;
+    };
+
+    let postOption = await findVisiblePostOption();
+    if (!postOption) {
+      try {
+        await Promise.any([
+          ...postOptionCandidates.map((candidate) =>
+            candidate.locator.first().waitFor({ state: 'visible', timeout: 20000 })
+          ),
+          mediaInputOrButton.waitFor({ state: 'attached', timeout: 20000 })
+        ]);
+      } catch (entryError) {
+        if (!(entryError instanceof AggregateError)) {
+          throw entryError;
+        }
+        await captureErrorScreenshot(page, 'post_composer_not_ready');
+        throw new Error('Instagram tidak menampilkan menu Post atau pemilih media setelah 20 detik.');
+      }
+      postOption = await findVisiblePostOption();
     }
 
     if (postOption) {
-      console.log(`[AutoPost] Memilih opsi Post melalui ${postOptionSource}...`);
+      console.log(`[AutoPost] Memilih opsi Post melalui ${postOption.source}...`);
       const captureFileChooser = (fileChooser) => {
         fileChooserFromPost = fileChooser;
       };
       page.once('filechooser', captureFileChooser);
       try {
-        await postOption.click();
+        await postOption.locator.click();
         await randomDelay(1500, 2500);
       } finally {
         page.off('filechooser', captureFileChooser);
       }
       if (fileChooserFromPost) {
         console.log('[AutoPost] Opsi Post langsung membuka pemilih media.');
-      }
-    } else {
-      const fileInputExists = await page.locator(POST_SELECTORS.fileInput).count() > 0;
-      const selectFromComputer = page.getByText('Select from computer', { exact: true }).first();
-      const selectFromComputerVisible =
-        await selectFromComputer.count() > 0 && await selectFromComputer.isVisible();
-      if (!fileInputExists && !selectFromComputerVisible) {
-        await captureErrorScreenshot(page, 'createPostOption_not_found');
-        throw new Error('Menu Create terbuka, tetapi opsi Post tidak ditemukan.');
       }
     }
 
@@ -197,10 +290,12 @@ export async function runAutoPost() {
         await fileInput.setInputFiles(absoluteImagePath);
       }
     }
-    await randomDelay(3000, 5000);
+    console.log('[AutoPost] Memastikan gambar sudah dimuat di composer...');
+    await page.waitForSelector(POST_SELECTORS.nextButton, { state: 'visible', timeout: 30000 });
+    await randomDelay(1000, 2000);
 
     console.log('[AutoPost] 5. Menekan tombol Next (Crop/Filter)...');
-    console.log('[AutoPost] Memilih rasio gambar asli...');
+    console.log('[AutoPost] Memastikan seluruh gambar tetap terlihat...');
     const aspectRatioCandidates = [
       page.getByRole('button', { name: /crop|aspect ratio/i }),
       page.locator('button[aria-label*="crop" i], button[aria-label*="aspect" i], [role="button"][aria-label*="crop" i], [role="button"][aria-label*="aspect" i], svg[aria-label*="crop" i], svg[aria-label*="aspect" i]')
@@ -263,16 +358,42 @@ export async function runAutoPost() {
 
     console.log('[AutoPost] 7. Mengklik tombol Share...');
     const shareBtn = await page.waitForSelector(POST_SELECTORS.shareButton, { state: 'visible', timeout: 15000 });
-    await shareBtn.click();
+    const shareNetworkIssues = new Set();
+    const isInstagramUploadRequest = (urlString) => {
+      const url = new URL(urlString);
+      return url.hostname === 'rupload.facebook.com' ||
+        (url.hostname.endsWith('instagram.com') && /\/api\/|\/graphql\/query/i.test(url.pathname));
+    };
+    const onShareRequestFailed = (request) => {
+      if (isInstagramUploadRequest(request.url())) {
+        shareNetworkIssues.add(
+          `${request.method()} ${new URL(request.url()).pathname}: ${request.failure()?.errorText || 'request failed'}`
+        );
+      }
+    };
+    const onShareResponse = (response) => {
+      if (response.status() >= 400 && isInstagramUploadRequest(response.url())) {
+        shareNetworkIssues.add(`${response.status()} ${new URL(response.url()).pathname}`);
+      }
+    };
 
-    console.log('[AutoPost] Menunggu konfirmasi upload...');
-    // Tunggu pesan berhasil atau animasi centang
+    page.on('requestfailed', onShareRequestFailed);
+    page.on('response', onShareResponse);
     try {
-      await page.waitForSelector(POST_SELECTORS.successIndicator, { timeout: 60000 });
-      console.log('[AutoPost] Postingan berhasil dipublikasikan!');
-    } catch {
-      console.log('[AutoPost] Indikator teks sukses tidak muncul, menunggu 10 detik tambahan untuk memastikan request selesai...');
-      await randomDelay(10000, 12000);
+      await shareBtn.click();
+      console.log('[AutoPost] Menunggu konfirmasi dari Instagram...');
+      await page.waitForSelector(POST_SELECTORS.successIndicator, { state: 'visible', timeout: 60000 });
+    } catch (confirmationError) {
+      if (confirmationError.name !== 'TimeoutError') {
+        throw confirmationError;
+      }
+      const networkDetail = shareNetworkIssues.size
+        ? ` Diagnostik upload: ${[...shareNetworkIssues].join('; ')}.`
+        : ' Tidak ditemukan respons gagal dari endpoint upload Instagram.';
+      throw new Error(`Instagram tidak menampilkan konfirmasi dalam 60 detik; modal masih mungkin memproses upload. Post tidak dicatat sebagai berhasil.${networkDetail}`);
+    } finally {
+      page.off('requestfailed', onShareRequestFailed);
+      page.off('response', onShareResponse);
     }
 
     // Catat ke database
@@ -281,6 +402,8 @@ export async function runAutoPost() {
       source: postData.image.source,
       caption: postData.caption
     });
+    const updatedPostCount = getDailyActionCount('post');
+    console.log(`[AutoPost] Postingan berhasil dikonfirmasi. Sisa kuota hari ini: ${Math.max(0, SETTINGS.limits.maxPostsPerDay - updatedPostCount)}/${SETTINGS.limits.maxPostsPerDay}.`);
     await saveSession(context);
 
     return true;
@@ -301,12 +424,13 @@ export async function runAutoPost() {
     }
 
     // Hapus file sementara setelah selesai agar disk tidak penuh
-    if (downloadedImagePath && fs.existsSync(downloadedImagePath)) {
+    for (const temporaryPath of new Set([downloadedImagePath, preparedImagePath])) {
+      if (!temporaryPath || !fs.existsSync(temporaryPath)) continue;
       try {
-        fs.unlinkSync(downloadedImagePath);
-        console.log(`[AutoPost] File sementara dihapus: ${downloadedImagePath}`);
+        fs.unlinkSync(temporaryPath);
+        console.log(`[AutoPost] File sementara dihapus: ${temporaryPath}`);
       } catch (delErr) {
-        console.warn(`[AutoPost] Gagal menghapus file temp ${downloadedImagePath}: ${delErr.message}`);
+        console.warn(`[AutoPost] Gagal menghapus file temp ${temporaryPath}: ${delErr.message}`);
       }
     }
   }
