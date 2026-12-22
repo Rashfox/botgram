@@ -3,7 +3,7 @@ name: Deploy Web Client to GitHub Pages
 on:
   push:
     branches:
-      - web-apps
+      - main
   workflow_dispatch:
 
 permissions:
