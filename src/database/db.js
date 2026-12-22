@@ -151,4 +151,90 @@ export function recordPostInteraction(postId, hashtag = '', liked = false, comme
   stmt.run(postId, hashtag, newLiked ? 1 : 0, newCommented ? 1 : 0);
 }
 
+/**
+ * Mengambil ringkasan kuota hari ini dan total historis untuk Web Dashboard
+ */
+export function getDashboardStats() {
+  const postsToday = getDailyActionCount('post');
+  const likesToday = getDailyActionCount('like');
+  const commentRepliesToday = getDailyActionCount('comment_reply');
+  const commentOutboundToday = getDailyActionCount('comment_outbound');
+  const commentsToday = commentRepliesToday + commentOutboundToday;
+
+  const totalsRows = db.prepare(`
+    SELECT action_type, COUNT(*) as count, MAX(created_at) as last_at
+    FROM action_logs
+    GROUP BY action_type
+  `).all();
+
+  const totals = {
+    post: { count: 0, lastAt: null },
+    like: { count: 0, lastAt: null },
+    comment_reply: { count: 0, lastAt: null },
+    comment_outbound: { count: 0, lastAt: null },
+  };
+
+  for (const row of totalsRows) {
+    if (totals[row.action_type]) {
+      totals[row.action_type] = {
+        count: Number(row.count),
+        lastAt: row.last_at || null,
+      };
+    }
+  }
+
+  return {
+    today: {
+      posts: postsToday,
+      likes: likesToday,
+      comments: commentsToday,
+      commentReplies: commentRepliesToday,
+      commentOutbound: commentOutboundToday,
+    },
+    totals,
+  };
+}
+
+/**
+ * Mengambil daftar riwayat aksi terbaru
+ * @param {number} [limit=50]
+ */
+export function getRecentActionLogs(limit = 50) {
+  const safeLimit = Math.min(Math.max(1, Number(limit) || 50), 200);
+  return db.prepare(`
+    SELECT id, action_type, target_id, details, created_at
+    FROM action_logs
+    ORDER BY id DESC
+    LIMIT ?
+  `).all(safeLimit);
+}
+
+/**
+ * Mengambil daftar komentar yang sudah dibalas terbaru
+ * @param {number} [limit=50]
+ */
+export function getRecentRepliedComments(limit = 50) {
+  const safeLimit = Math.min(Math.max(1, Number(limit) || 50), 200);
+  return db.prepare(`
+    SELECT comment_id, post_id, author, comment_text, reply_text, created_at
+    FROM replied_comments
+    ORDER BY created_at DESC
+    LIMIT ?
+  `).all(safeLimit);
+}
+
+/**
+ * Mengambil daftar postingan yang pernah diinteraksikan
+ * @param {number} [limit=50]
+ */
+export function getRecentInteractedPosts(limit = 50) {
+  const safeLimit = Math.min(Math.max(1, Number(limit) || 50), 200);
+  return db.prepare(`
+    SELECT post_id, hashtag, liked, commented, created_at
+    FROM interacted_posts
+    ORDER BY created_at DESC
+    LIMIT ?
+  `).all(safeLimit);
+}
+
 export default db;

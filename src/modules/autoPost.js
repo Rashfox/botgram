@@ -13,10 +13,10 @@ import {
 
 // Kumpulan selector Instagram Web untuk membuat postingan baru
 export const POST_SELECTORS = {
-  // Tombol Create di sidebar navigasi
-  navCreateButton: '[aria-label="New post"], [aria-label="Postingan baru"], [aria-label="Create"], [aria-label="Buat"], [title="New post"], [title="Create"], svg[aria-label="New post"], svg[aria-label="Postingan baru"], svg[aria-label="Create"], svg[aria-label="Buat"], a[href="#"][role="link"]:has(svg[aria-label="New post"]), a[href="#"][role="link"]:has(svg[aria-label="Buat"]), a[href="/create/select/"], a[href*="/create/"]',
+  // Tombol Create / Post di sidebar navigasi (Instagram kini menampilkan ikon "Post" langsung di sidebar)
+  navCreateButton: 'a[href="#"][role="link"]:has(svg[aria-label="Post"]), a[href="#"][role="link"]:has(svg[aria-label="Postingan"]), a[href="#"][role="link"]:has(svg[aria-label="New post"]), a[href="#"][role="link"]:has(svg[aria-label="Buat"]), a[href="#"][role="link"]:has(svg[aria-label="Create"]), [aria-label="New post"], [aria-label="Postingan baru"], [aria-label="Create"], [aria-label="Buat"], [title="New post"], [title="Create"], svg[aria-label="New post"], svg[aria-label="Postingan baru"], svg[aria-label="Create"], svg[aria-label="Buat"], svg[aria-label="Post"], svg[aria-label="Postingan"], a[href="/create/select/"], a[href*="/create/"]',
   dismissNotificationsButton: 'button:has-text("Not Now"), div[role="button"]:has-text("Not Now"), button:has-text("Nanti"), div[role="button"]:has-text("Nanti")',
-  createOptionPost: 'button:text-is("Post"), [role="menuitem"]:text-is("Post"), [role="button"]:text-is("Post"), a:text-is("Post"), button:text-is("Postingan"), [role="menuitem"]:text-is("Postingan"), [role="button"]:text-is("Postingan"), a:text-is("Postingan")',
+  createOptionPost: '[role="menu"] button:text-is("Post"), [role="menu"] [role="menuitem"]:text-is("Post"), [role="menu"] [role="button"]:text-is("Post"), [role="menu"] a:text-is("Post"), [role="menu"] button:text-is("Postingan"), [role="menu"] [role="menuitem"]:text-is("Postingan"), [role="menu"] [role="button"]:text-is("Postingan"), [role="menu"] a:text-is("Postingan"), [role="dialog"] button:text-is("Post"), [role="dialog"] [role="menuitem"]:text-is("Post"), [role="dialog"] [role="button"]:text-is("Post")',
   
   // Input file tersembunyi untuk memilih file media
   fileInput: 'input[type="file"][accept*="image"], input[type="file"]',
@@ -165,45 +165,56 @@ export async function runAutoPost() {
       await randomDelay(1000, 1500);
     }
 
-    console.log('[AutoPost] 3. Mencari tombol Create...');
+    console.log('[AutoPost] 3. Mencari tombol Create / Post...');
     const createName = /create|new post|buat|postingan baru/i;
+    const directSidebarPostLocator = page.locator(
+      'a[href="#"][role="link"]:has(svg[aria-label="Post"]), a[href="#"][role="link"]:has(svg[aria-label="Postingan"])'
+    );
     const createButtonCandidates = [
-      page.getByRole('link', { name: createName }),
-      page.getByRole('button', { name: createName }),
-      page.locator(POST_SELECTORS.navCreateButton),
-      page.getByText('Create', { exact: true }),
-      page.getByText('Buat', { exact: true })
+      { kind: 'direct_post', locator: directSidebarPostLocator },
+      { kind: 'create', locator: page.getByRole('link', { name: createName }) },
+      { kind: 'create', locator: page.getByRole('button', { name: createName }) },
+      { kind: 'create', locator: page.locator(POST_SELECTORS.navCreateButton) },
+      { kind: 'create', locator: page.getByText('Create', { exact: true }) },
+      { kind: 'create', locator: page.getByText('Buat', { exact: true }) }
     ];
     let createButton = null;
+    let createButtonKind = null;
     for (const candidate of createButtonCandidates) {
-      const visibleCandidate = candidate.first();
+      const visibleCandidate = candidate.locator.first();
       if (await visibleCandidate.count() > 0 && await visibleCandidate.isVisible()) {
         createButton = visibleCandidate;
+        createButtonKind = candidate.kind;
         break;
       }
     }
 
     if (!createButton) {
       await captureErrorScreenshot(page, 'navCreateButton_not_found');
-      throw new Error('Tombol Create di navigasi Instagram tidak ditemukan.');
+      throw new Error('Tombol Create/Post di navigasi Instagram tidak ditemukan.');
     }
+    console.log(`[AutoPost] Tombol navigasi ditemukan (${createButtonKind}), mengklik...`);
     await createButton.click();
     await randomDelay(2000, 3000);
 
     const absoluteImagePath = path.resolve(preparedImage.filePath);
     let fileChooserFromPost = null;
 
-    // Instagram may open a menu before showing the post composer.
-    const postOptionCandidates = [
-      { source: 'menuitem', locator: page.getByRole('menuitem', { name: /^post$/i }) },
-      { source: 'button', locator: page.getByRole('button', { name: /^post$/i }) },
-      { source: 'link', locator: page.getByRole('link', { name: /^post$/i }) },
-      { source: 'exact text Post', locator: page.getByText('Post', { exact: true }) },
-      { source: 'exact text Postingan', locator: page.getByText('Postingan', { exact: true }) },
-      { source: 'exact CSS', locator: page.locator(POST_SELECTORS.createOptionPost) }
-    ];
+    // Jika memakai tombol "Create" lama, Instagram mungkin membuka submenu sebelum composer.
+    // Jika memakai tombol sidebar "Post" baru, dialog composer langsung terbuka sehingga jangan re-klik link "Post" di sidebar.
+    const menuScope = page.locator('[role="menu"], [role="dialog"]');
+    const postOptionCandidates = createButtonKind === 'direct_post'
+      ? []
+      : [
+          { source: 'menuitem', locator: page.getByRole('menuitem', { name: /^(post|postingan)$/i }) },
+          { source: 'menu button', locator: menuScope.getByRole('button', { name: /^(post|postingan)$/i }) },
+          { source: 'menu link', locator: menuScope.getByRole('link', { name: /^(post|postingan)$/i }) },
+          { source: 'menu text Post', locator: menuScope.getByText('Post', { exact: true }) },
+          { source: 'menu text Postingan', locator: menuScope.getByText('Postingan', { exact: true }) },
+          { source: 'exact CSS', locator: page.locator(POST_SELECTORS.createOptionPost) }
+        ];
     const mediaInputOrButton = page.locator(
-      `${POST_SELECTORS.fileInput}, ${POST_SELECTORS.selectFromComputerBtn}`
+      `div[role="dialog"] ${POST_SELECTORS.fileInput}, div[role="dialog"] button:has-text("Select from computer"), div[role="dialog"] button:has-text("Pilih dari komputer"), ${POST_SELECTORS.fileInput}, ${POST_SELECTORS.selectFromComputerBtn}`
     ).first();
     const findVisiblePostOption = async () => {
       for (const candidate of postOptionCandidates) {

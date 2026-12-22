@@ -82,6 +82,35 @@ export async function captureErrorScreenshot(page, errorPrefix = 'error') {
 }
 
 /**
+ * Memeriksa apakah executable browser Playwright tersedia untuk akun OS saat ini.
+ * @returns {{executablePath: string|null, exists: boolean, browsersPathEnv: string|null, hint: string|null}}
+ */
+export function getBrowserDiagnostics() {
+  let executablePath = null;
+  let exists = false;
+  let hint = null;
+
+  try {
+    executablePath = chromium.executablePath();
+    exists = Boolean(executablePath && fs.existsSync(executablePath));
+    if (!exists) {
+      hint = executablePath?.includes('systemprofile')
+        ? 'Proses berjalan sebagai akun SYSTEM. Set PLAYWRIGHT_BROWSERS_PATH ke folder ms-playwright user Anda (mis. C:\\Users\\<user>\\AppData\\Local\\ms-playwright) lalu restart service.'
+        : 'Executable Chromium Playwright tidak ditemukan. Jalankan "npx playwright install chromium" atau periksa PLAYWRIGHT_BROWSERS_PATH.';
+    }
+  } catch (err) {
+    hint = `Gagal memeriksa executable Playwright: ${err.message}`;
+  }
+
+  return {
+    executablePath,
+    exists,
+    browsersPathEnv: process.env.PLAYWRIGHT_BROWSERS_PATH || null,
+    hint,
+  };
+}
+
+/**
  * Membuka browser dengan konfigurasi anti-deteksi dan session storageState
  * @param {boolean} [headlessOverride]
  * @returns {Promise<{browser: import('playwright').Browser, context: import('playwright').BrowserContext, page: import('playwright').Page}>}
@@ -89,6 +118,11 @@ export async function captureErrorScreenshot(page, errorPrefix = 'error') {
 export async function createBrowser(headlessOverride) {
   const isHeadless = headlessOverride !== undefined ? headlessOverride : SETTINGS.browser.headless;
   const sessionFile = path.resolve(SETTINGS.browser.sessionPath);
+
+  const diagnostics = getBrowserDiagnostics();
+  if (!diagnostics.exists && diagnostics.hint) {
+    console.warn(`[BrowserService] ${diagnostics.hint}`);
+  }
 
   const browser = await chromium.launch({
     headless: isHeadless,

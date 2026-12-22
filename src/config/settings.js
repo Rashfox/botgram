@@ -25,6 +25,18 @@ export const SETTINGS = {
     userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
   },
 
+  // Konfigurasi Web Control API
+  api: {
+    enabled: process.env.ENABLE_WEB_API !== 'false',
+    host: process.env.API_HOST || '127.0.0.1',
+    port: parseInt(process.env.API_PORT || '3001', 10),
+    token: (process.env.WEB_API_TOKEN || '').trim(),
+    corsOrigins: (process.env.CORS_ORIGINS || 'http://localhost:3000,http://127.0.0.1:3000')
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean),
+  },
+
   // Konfigurasi API LLM & sumber gambar
   ai: {
     llmBaseUrl: process.env.LLM_BASE_URL || 'https://api.openai.com/v1',

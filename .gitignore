@@ -7,3 +7,8 @@ data/
 *.db-shm
 session.json
 .env
+service-*.log
+web/node_modules/
+web/.next/
+web/out/
+web/.env.local

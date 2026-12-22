@@ -6,7 +6,10 @@
   "type": "module",
   "scripts": {
     "start": "node src/index.js",
-    "login": "node src/loginHelper.js"
+    "server": "node src/server.js",
+    "login": "node src/loginHelper.js",
+    "web:dev": "npm --prefix web run dev",
+    "web:build": "npm --prefix web run build"
   },
   "keywords": [
     "instagram",
