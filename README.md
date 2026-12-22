@@ -6,6 +6,17 @@ Aplikasi otomasi Instagram berbasis **Node.js (ES Modules)** menggunakan **Playw
 
 ---
 
+## 🖥️ Demo & Live Preview
+
+- **Web Client (GitHub Pages):** https://rashfox.github.io/botgram/
+- **Profil Instagram Bot:** [@nio.elav](https://www.instagram.com/nio.elav/)
+
+![Niogram Control Center Dashboard](docs/demo-dashboard.png)
+
+> *Catatan:* Versi live di GitHub Pages menampilkan antarmuka web statis. Untuk mengontrol bot dan melihat log/kuota secara real-time, klik tombol **Koneksi** di dashboard lalu masukkan URL backend lokal/tunnel HTTPS dan `WEB_API_TOKEN` Anda.
+
+---
+
 ## 📁 Struktur Direktori
 
 ```text
