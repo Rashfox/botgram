@@ -49,6 +49,10 @@ export interface BotStatus {
     browsersPathEnv: string | null;
     hint: string | null;
   };
+  profile?: {
+    username: string;
+    url: string;
+  };
   lastRun: {
     task: 'post' | 'interact';
     trigger: 'manual' | 'scheduled';

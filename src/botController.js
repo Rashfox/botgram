@@ -305,6 +305,10 @@ export function getBotStatus() {
     stats,
     session,
     browser,
+    profile: {
+      username: SETTINGS.profile.username,
+      url: SETTINGS.profile.url,
+    },
     lastRun,
     lastError,
   };
