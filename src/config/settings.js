@@ -17,6 +17,13 @@ export const SETTINGS = {
     endHour: parseInt(process.env.END_HOUR || '22', 10),
   },
 
+  // Identitas Profil Instagram (untuk tautan monitoring di web)
+  profile: {
+    username: (process.env.IG_USERNAME || 'nio.elav').replace(/^@/, '').trim(),
+    url: (process.env.IG_PROFILE_URL || '').trim()
+      || `https://www.instagram.com/${(process.env.IG_USERNAME || 'nio.elav').replace(/^@/, '').trim()}/`,
+  },
+
   // Konfigurasi Browser
   browser: {
     headless: process.env.HEADLESS === 'true',

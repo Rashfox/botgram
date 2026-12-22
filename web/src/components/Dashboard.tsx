@@ -7,6 +7,7 @@ import {
   Camera,
   CheckCircle2,
   Clock,
+  ExternalLink,
   Heart,
   Image as ImageIcon,
   KeyRound,
@@ -45,6 +46,21 @@ import type {
 const STORAGE_URL_KEY = 'niogram_api_url';
 const STORAGE_TOKEN_KEY = 'niogram_api_token';
 const DEFAULT_API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:3001';
+const DEFAULT_IG_USERNAME = 'nio.elav';
+const DEFAULT_IG_PROFILE_URL = `https://www.instagram.com/${DEFAULT_IG_USERNAME}/`;
+
+function getSafeExternalUrl(rawUrl: string | undefined, fallback: string): string {
+  const candidate = rawUrl?.trim() || fallback;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Fallback ke URL default jika tidak valid
+  }
+  return fallback;
+}
 
 type TabKey = 'logs' | 'history' | 'screenshots';
 type LogSource = 'live' | 'service-error' | 'service-output';
@@ -310,6 +326,9 @@ export default function Dashboard() {
     return Math.min(100, Math.round((used / max) * 100));
   };
 
+  const igUsername = status?.profile?.username || DEFAULT_IG_USERNAME;
+  const igProfileUrl = getSafeExternalUrl(status?.profile?.url, DEFAULT_IG_PROFILE_URL);
+
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
       <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
@@ -362,6 +381,17 @@ export default function Dashboard() {
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
               Refresh
             </button>
+
+            <a
+              href={igProfileUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/15 px-3 py-1.5 text-xs font-medium text-fuchsia-200 transition hover:bg-fuchsia-500/25"
+              title={`Buka profil Instagram @${igUsername}`}
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              @{igUsername}
+            </a>
 
             <button
               type="button"
@@ -606,10 +636,21 @@ export default function Dashboard() {
                 }}
               />
             </div>
-            <p className="mt-2 text-[11px] text-zinc-500">
-              Total: {status?.stats.totals.post.count ?? '-'} · Terakhir:{' '}
-              {formatDateTime(status?.stats.totals.post.lastAt)}
-            </p>
+            <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+              <span className="truncate">
+                Total: {status?.stats.totals.post.count ?? '-'} · Terakhir:{' '}
+                {formatDateTime(status?.stats.totals.post.lastAt)}
+              </span>
+              <a
+                href={igProfileUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 text-indigo-400 hover:text-indigo-300"
+              >
+                Lihat
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
           </div>
 
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4">
